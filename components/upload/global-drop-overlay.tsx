@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { UploadCloud, Shield, FileText } from "lucide-react";
+import { UploadCloud, Shield } from "lucide-react";
 import { validatePdfFile } from "@/lib/validation/file-validation";
 
 export interface GlobalDropOverlayProps {

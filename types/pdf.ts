@@ -133,3 +133,57 @@ export interface ToolDefinition {
   isAvailable: boolean;
 }
 
+/**
+ * Phase 7: Existing PDF Text Editing Types
+ */
+export interface PDFTextBounds {
+  x: number; // Bottom-left x in PDF points
+  y: number; // Bottom-left y in PDF points
+  width: number; // Width in PDF points
+  height: number; // Height in PDF points
+}
+
+export interface PDFTextStyle {
+  fontName: string;
+  fontFamily: string;
+  fontSize: number;
+  color?: string;
+  isBold?: boolean;
+  isItalic?: boolean;
+  ascent?: number;
+  descent?: number;
+}
+
+export interface PDFTextItem {
+  id: string;
+  itemIndex: number;
+  pageIndex: number;
+  pageNumber: number;
+  text: string;
+  fontName: string;
+  transform: number[];
+  width: number;
+  height: number;
+  dir: string;
+  hasEOL: boolean;
+  bounds: PDFTextBounds;
+  style: PDFTextStyle;
+}
+
+export interface PDFTextBlock {
+  id: string;
+  pageIndex: number;
+  pageNumber: number;
+  text: string;
+  bounds: PDFTextBounds;
+  style: PDFTextStyle;
+  items: PDFTextItem[];
+}
+
+export interface PDFTextSelection {
+  blockId: string;
+  pageIndex: number;
+  block: PDFTextBlock;
+}
+
+

@@ -398,7 +398,8 @@ export function AnnotationLayer({
       onPointerCancel={handlePointerUp}
       className={`absolute inset-0 z-10 select-none overflow-hidden touch-none ${cursorClass}`}
       style={{
-        pointerEvents: activeTool === "hand" ? "none" : "auto",
+        pointerEvents:
+          activeTool === "hand" || activeTool === "select" ? "none" : "auto",
       }}
     >
       {/* Informative Disclaimer Badge */}
@@ -456,18 +457,9 @@ export function AnnotationLayer({
           return (
             <div
               key={annot.id}
-              onClick={(e) => {
-                e.stopPropagation();
-                if (activeTool === "select") onSelectAnnotation(annot.id);
-              }}
-              onPointerDown={(e) => {
-                if (activeTool === "select") handleStartDrag(e, annot.id);
-              }}
-              className={`absolute inset-0 ${
-                activeTool === "select" ? "cursor-move" : ""
-              }`}
+              className="absolute inset-0 pointer-events-none"
             >
-              <svg className="w-full h-full pointer-events-auto overflow-visible">
+              <svg className="w-full h-full pointer-events-none overflow-visible">
                 <polyline
                   points={screenPts.map((p) => `${p.x},${p.y}`).join(" ")}
                   fill="none"
@@ -475,11 +467,20 @@ export function AnnotationLayer({
                   strokeWidth={(drawAnnot.strokeWidth || 2) * zoom}
                   strokeLinecap="round"
                   strokeLinejoin="round"
-                  className={
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (activeTool === "select") onSelectAnnotation(annot.id);
+                  }}
+                  onPointerDown={(e) => {
+                    if (activeTool === "select") handleStartDrag(e, annot.id);
+                  }}
+                  className={`pointer-events-auto ${
+                    activeTool === "select" ? "cursor-move" : ""
+                  } ${
                     isSelected
                       ? "filter drop-shadow-[0_0_3px_rgba(59,130,246,0.8)]"
                       : ""
-                  }
+                  }`}
                 />
               </svg>
 
@@ -532,7 +533,7 @@ export function AnnotationLayer({
               height: `${screenRect.height}px`,
               touchAction: "none",
             }}
-            className={`absolute group select-none touch-none ${
+            className={`absolute group select-none touch-none pointer-events-auto ${
               activeTool === "select" ? "cursor-move" : ""
             } ${
               isSelected

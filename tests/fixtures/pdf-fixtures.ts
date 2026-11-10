@@ -44,3 +44,22 @@ export async function createLargeDocumentPdf(pageCount: number = 25): Promise<Ui
   return await pdfDoc.save();
 }
 
+/**
+ * Creates a PDF with specific text elements at given coordinates.
+ */
+export async function createPdfWithCustomText(
+  lines: { text: string; x: number; y: number; size?: number }[]
+): Promise<Uint8Array> {
+  const pdfDoc = await PDFDocument.create();
+  const page = pdfDoc.addPage([612, 792]);
+  for (const line of lines) {
+    page.drawText(line.text, {
+      x: line.x,
+      y: line.y,
+      size: line.size || 12,
+    });
+  }
+  return await pdfDoc.save();
+}
+
+

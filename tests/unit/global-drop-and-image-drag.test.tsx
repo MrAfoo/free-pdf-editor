@@ -1,12 +1,13 @@
 import React from "react";
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, act } from "@testing-library/react";
 import {
   setPendingPdfFile,
   getAndClearPendingPdfFile,
 } from "@/lib/pdf/pending-file";
 import { GlobalDropOverlay } from "@/components/upload/global-drop-overlay";
 import { AnnotationLayer } from "@/components/editor/annotation-layer";
+import { defaultToolSettings } from "@/components/editor/toolbar";
 import { ImageAnnotation } from "@/types/pdf";
 
 describe("Pending File Transfer", () => {
@@ -145,7 +146,7 @@ describe("Image Annotation Drag UX", () => {
         dimensions={{ width: 612, height: 792 }}
         zoom={1.0}
         activeTool="select"
-        toolSettings={{}}
+        toolSettings={defaultToolSettings}
         annotations={[dummyImage]}
         selectedAnnotationId="img-1"
         onSelectAnnotation={onSelect}

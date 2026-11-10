@@ -34,6 +34,7 @@ import {
   ImageAnnotation,
   PDFDocumentMetadata,
   PDFPageInfo,
+  PDFTextBlock,
   ToolSettings,
 } from "@/types/pdf";
 
@@ -58,6 +59,9 @@ export default function EditorPage() {
   const [annotations, setAnnotations] = React.useState<Annotation[]>([]);
   const [selectedAnnotationId, setSelectedAnnotationId] = React.useState<
     string | null
+  >(null);
+  const [selectedTextBlock, setSelectedTextBlock] = React.useState<
+    PDFTextBlock | null
   >(null);
 
   const [zoom, setZoom] = React.useState<number>(1.0);
@@ -203,6 +207,7 @@ export default function EditorPage() {
     setPages([]);
     setAnnotations([]);
     setSelectedAnnotationId(null);
+    setSelectedTextBlock(null);
     setUndoStack([]);
     setRedoStack([]);
     setSelectedPageIndex(0);
@@ -231,6 +236,7 @@ export default function EditorPage() {
       setPages(loaded.pages);
       setAnnotations([]);
       setSelectedAnnotationId(null);
+      setSelectedTextBlock(null);
       setUndoStack([]);
       setRedoStack([]);
       setSelectedPageIndex(0);
@@ -282,8 +288,11 @@ export default function EditorPage() {
   React.useEffect(() => {
     const pending = getAndClearPendingPdfFile();
     if (pending) {
-      processSelectedFile(pending);
+      setTimeout(() => {
+        processSelectedFile(pending);
+      }, 0);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleCloseDocumentRequest = () => {
@@ -590,7 +599,15 @@ export default function EditorPage() {
           toolSettings={toolSettings}
           annotations={annotations}
           selectedAnnotationId={selectedAnnotationId}
-          onSelectAnnotation={setSelectedAnnotationId}
+          onSelectAnnotation={(id) => {
+            setSelectedAnnotationId(id);
+            if (id) setSelectedTextBlock(null);
+          }}
+          selectedTextBlock={selectedTextBlock}
+          onSelectTextBlock={(block) => {
+            setSelectedTextBlock(block);
+            if (block) setSelectedAnnotationId(null);
+          }}
           onAddAnnotation={handleAddAnnotation}
           onUpdateAnnotation={handleUpdateAnnotation}
           onDeleteAnnotation={handleDeleteAnnotation}

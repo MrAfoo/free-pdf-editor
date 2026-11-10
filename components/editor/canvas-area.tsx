@@ -20,11 +20,15 @@ import {
   EditorTool,
   PDFDocumentMetadata,
   PDFPageInfo,
+  PDFTextBlock,
   ToolSettings,
 } from "@/types/pdf";
 import { renderPDFPageToCanvas } from "@/lib/pdf/render-pdf";
+import { extractPageText } from "@/lib/pdf/text-extraction";
 import { Button } from "@/components/ui/button";
 import { AnnotationLayer } from "@/components/editor/annotation-layer";
+import { TextLayer } from "@/components/editor/text-layer";
+import { TextPropertiesPanel } from "@/components/editor/text-properties-panel";
 
 export interface EditorCanvasAreaProps {
   document: PDFDocumentMetadata | null;
@@ -38,6 +42,8 @@ export interface EditorCanvasAreaProps {
   annotations: Annotation[];
   selectedAnnotationId: string | null;
   onSelectAnnotation: (id: string | null) => void;
+  selectedTextBlock?: PDFTextBlock | null;
+  onSelectTextBlock?: (block: PDFTextBlock | null) => void;
   onAddAnnotation: (annotation: Annotation) => void;
   onUpdateAnnotation: (annotation: Annotation) => void;
   onDeleteAnnotation: (id: string) => void;
@@ -57,6 +63,8 @@ export function EditorCanvasArea({
   annotations,
   selectedAnnotationId,
   onSelectAnnotation,
+  selectedTextBlock: controlledSelectedBlock,
+  onSelectTextBlock: controlledOnSelectBlock,
   onAddAnnotation,
   onUpdateAnnotation,
   onDeleteAnnotation,
@@ -69,8 +77,51 @@ export function EditorCanvasArea({
   const [isRendering, setIsRendering] = React.useState(false);
   const [renderError, setRenderError] = React.useState<string | null>(null);
 
+  const [internalSelectedBlock, setInternalSelectedBlock] = React.useState<PDFTextBlock | null>(null);
+  const selectedTextBlock = controlledSelectedBlock !== undefined ? controlledSelectedBlock : internalSelectedBlock;
+  const handleSelectBlock = controlledOnSelectBlock || setInternalSelectedBlock;
+
+  const [pageTextBlocks, setPageTextBlocks] = React.useState<PDFTextBlock[]>([]);
+
   const isDocumentLoaded = !!document && pages.length > 0 && !!pdfDocProxy;
   const currentPage = pages[selectedPageIndex] || pages[0];
+
+  // Extract text items & blocks for the current page
+  React.useEffect(() => {
+    let isMounted = true;
+    const fetchText = async () => {
+      if (!pdfDocProxy || !currentPage) {
+        if (isMounted) setPageTextBlocks([]);
+        return;
+      }
+
+      try {
+        const pageProxy = await pdfDocProxy.getPage(currentPage.pageNumber);
+        const result = await extractPageText(pageProxy, currentPage.pageIndex);
+        if (isMounted) {
+          setPageTextBlocks(result.blocks);
+        }
+      } catch (err) {
+        console.warn("Text extraction notice:", err);
+        if (isMounted) {
+          setPageTextBlocks([]);
+        }
+      }
+    };
+
+    fetchText();
+
+    return () => {
+      isMounted = false;
+    };
+  }, [pdfDocProxy, currentPage]);
+
+  // Deselect text block when page index changes
+  React.useEffect(() => {
+    setTimeout(() => {
+      handleSelectBlock(null);
+    }, 0);
+  }, [selectedPageIndex, handleSelectBlock]);
 
   // Render current page whenever document, page index, rotation, or zoom changes
   React.useEffect(() => {
@@ -274,6 +325,25 @@ export function EditorCanvasArea({
           aria-label={`PDF page ${currentPage.pageNumber}`}
         />
 
+        {/* Existing PDF Text Detection Layer (Phase 7.1) */}
+        {currentPage && (
+          <TextLayer
+            pageIndex={currentPage.pageIndex}
+            rotation={currentPage.rotation}
+            dimensions={currentPage.dimensions}
+            zoom={zoom}
+            activeTool={activeTool}
+            blocks={pageTextBlocks}
+            selectedBlockId={selectedTextBlock?.id || null}
+            onSelectBlock={(block) => {
+              handleSelectBlock(block);
+              if (block) {
+                onSelectAnnotation(null);
+              }
+            }}
+          />
+        )}
+
         {/* Interactive Annotation Overlay Layer */}
         {currentPage && (
           <AnnotationLayer
@@ -285,7 +355,12 @@ export function EditorCanvasArea({
             toolSettings={toolSettings}
             annotations={annotations}
             selectedAnnotationId={selectedAnnotationId}
-            onSelectAnnotation={onSelectAnnotation}
+            onSelectAnnotation={(id) => {
+              onSelectAnnotation(id);
+              if (id) {
+                handleSelectBlock(null);
+              }
+            }}
             onAddAnnotation={onAddAnnotation}
             onUpdateAnnotation={onUpdateAnnotation}
             onDeleteAnnotation={onDeleteAnnotation}
@@ -293,6 +368,16 @@ export function EditorCanvasArea({
           />
         )}
       </div>
+
+      {/* Selected Text Properties Panel (Phase 7.1) */}
+      {selectedTextBlock && (
+        <div className="mt-4 w-full max-w-xl z-20">
+          <TextPropertiesPanel
+            selectedBlock={selectedTextBlock}
+            onDeselect={() => handleSelectBlock(null)}
+          />
+        </div>
+      )}
 
       <div className="mt-4 text-[11px] text-neutral-500 flex items-center gap-2">
         <FileText className="w-3.5 h-3.5" />
