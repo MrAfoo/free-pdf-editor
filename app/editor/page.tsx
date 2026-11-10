@@ -31,6 +31,8 @@ import {
 import {
   Annotation,
   EditorTool,
+  ExistingTextEdit,
+  ExistingTextStyleEdit,
   ImageAnnotation,
   PDFDocumentMetadata,
   PDFPageInfo,
@@ -41,6 +43,7 @@ import {
 interface EditorHistorySnapshot {
   pages: PDFPageInfo[];
   annotations: Annotation[];
+  textEdits: ExistingTextEdit[];
 }
 
 export default function EditorPage() {
@@ -57,6 +60,7 @@ export default function EditorPage() {
   const [toolSettings, setToolSettings] =
     React.useState<ToolSettings>(defaultToolSettings);
   const [annotations, setAnnotations] = React.useState<Annotation[]>([]);
+  const [textEdits, setTextEdits] = React.useState<ExistingTextEdit[]>([]);
   const [selectedAnnotationId, setSelectedAnnotationId] = React.useState<
     string | null
   >(null);
@@ -128,14 +132,15 @@ export default function EditorPage() {
       const previous = currentUndo[currentUndo.length - 1];
       setRedoStack((currentRedo) => [
         ...currentRedo,
-        { pages, annotations },
+        { pages, annotations, textEdits },
       ]);
       setPages(previous.pages);
       setAnnotations(previous.annotations);
+      setTextEdits(previous.textEdits);
       setHasUnsavedChanges(true);
       return currentUndo.slice(0, currentUndo.length - 1);
     });
-  }, [pages, annotations]);
+  }, [pages, annotations, textEdits]);
 
   const handleRedo = React.useCallback(() => {
     setRedoStack((currentRedo) => {
@@ -143,14 +148,15 @@ export default function EditorPage() {
       const next = currentRedo[currentRedo.length - 1];
       setUndoStack((currentUndo) => [
         ...currentUndo,
-        { pages, annotations },
+        { pages, annotations, textEdits },
       ]);
       setPages(next.pages);
       setAnnotations(next.annotations);
+      setTextEdits(next.textEdits);
       setHasUnsavedChanges(true);
       return currentRedo.slice(0, currentRedo.length - 1);
     });
-  }, [pages, annotations]);
+  }, [pages, annotations, textEdits]);
 
   // Keyboard shortcuts for Undo (Ctrl+Z) and Redo (Ctrl+Y / Ctrl+Shift+Z)
   React.useEffect(() => {
@@ -206,6 +212,7 @@ export default function EditorPage() {
     setDocument(null);
     setPages([]);
     setAnnotations([]);
+    setTextEdits([]);
     setSelectedAnnotationId(null);
     setSelectedTextBlock(null);
     setUndoStack([]);
@@ -235,6 +242,7 @@ export default function EditorPage() {
       setDocument(loaded.metadata);
       setPages(loaded.pages);
       setAnnotations([]);
+      setTextEdits([]);
       setSelectedAnnotationId(null);
       setSelectedTextBlock(null);
       setUndoStack([]);
@@ -328,7 +336,7 @@ export default function EditorPage() {
    * Applies a mutation to pages with full Undo/Redo recording.
    */
   const applyPageMutation = (newPages: PDFPageInfo[]) => {
-    setUndoStack((prev) => [...prev, { pages, annotations }]);
+    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
     setRedoStack([]);
     setPages(newPages);
     setHasUnsavedChanges(true);
@@ -338,14 +346,14 @@ export default function EditorPage() {
    * Annotation handlers with Undo/Redo tracking
    */
   const handleAddAnnotation = (newAnnot: Annotation) => {
-    setUndoStack((prev) => [...prev, { pages, annotations }]);
+    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
     setRedoStack([]);
     setAnnotations((prev) => [...prev, newAnnot]);
     setHasUnsavedChanges(true);
   };
 
   const handleUpdateAnnotation = (updated: Annotation) => {
-    setUndoStack((prev) => [...prev, { pages, annotations }]);
+    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
     setRedoStack([]);
     setAnnotations((prev) =>
       prev.map((a) => (a.id === updated.id ? updated : a))
@@ -354,12 +362,216 @@ export default function EditorPage() {
   };
 
   const handleDeleteAnnotation = (id: string) => {
-    setUndoStack((prev) => [...prev, { pages, annotations }]);
+    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
     setRedoStack([]);
     setAnnotations((prev) => prev.filter((a) => a.id !== id));
     if (selectedAnnotationId === id) {
       setSelectedAnnotationId(null);
     }
+    setHasUnsavedChanges(true);
+  };
+
+  /**
+   * Phase 7.2: Existing PDF Content Stream Text Editing Handlers (Undo/Redo tracked)
+   */
+  const handleEditTextBlock = (block: PDFTextBlock, newText: string) => {
+    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
+    setRedoStack([]);
+    setTextEdits((prev) => {
+      const existing = prev.find(
+        (e) => e.pageIndex === block.pageIndex && e.blockId === block.id
+      );
+      const updatedEntry: ExistingTextEdit = existing
+        ? {
+            ...existing,
+            currentText: newText,
+            isDeleted: false,
+            updatedAt: getAnnotationTimestamp(),
+          }
+        : {
+            id: generateAnnotationId("txtedit"),
+            blockId: block.id,
+            pageIndex: block.pageIndex,
+            originalBlock: block,
+            currentText: newText,
+            currentBounds: { ...block.bounds },
+            deltaX: 0,
+            deltaY: 0,
+            isDeleted: false,
+            updatedAt: getAnnotationTimestamp(),
+          };
+
+      return existing
+        ? prev.map((e) =>
+            e.pageIndex === block.pageIndex && e.blockId === block.id
+              ? updatedEntry
+              : e
+          )
+        : [...prev, updatedEntry];
+    });
+    setHasUnsavedChanges(true);
+  };
+
+  const handleMoveTextBlock = (
+    block: PDFTextBlock,
+    deltaX: number,
+    deltaY: number
+  ) => {
+    if (Math.abs(deltaX) < 1e-3 && Math.abs(deltaY) < 1e-3) return;
+    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
+    setRedoStack([]);
+    setTextEdits((prev) => {
+      const existing = prev.find(
+        (e) => e.pageIndex === block.pageIndex && e.blockId === block.id
+      );
+      const nextDeltaX = (existing?.deltaX ?? 0) + deltaX;
+      const nextDeltaY = (existing?.deltaY ?? 0) + deltaY;
+      const updatedEntry: ExistingTextEdit = existing
+        ? {
+            ...existing,
+            deltaX: nextDeltaX,
+            deltaY: nextDeltaY,
+            currentBounds: {
+              ...block.bounds,
+              x: block.bounds.x + nextDeltaX,
+              y: block.bounds.y + nextDeltaY,
+            },
+            isDeleted: false,
+            updatedAt: getAnnotationTimestamp(),
+          }
+        : {
+            id: generateAnnotationId("txtedit"),
+            blockId: block.id,
+            pageIndex: block.pageIndex,
+            originalBlock: block,
+            currentText: block.text,
+            currentBounds: {
+              ...block.bounds,
+              x: block.bounds.x + nextDeltaX,
+              y: block.bounds.y + nextDeltaY,
+            },
+            deltaX: nextDeltaX,
+            deltaY: nextDeltaY,
+            isDeleted: false,
+            updatedAt: getAnnotationTimestamp(),
+          };
+
+      return existing
+        ? prev.map((e) =>
+            e.pageIndex === block.pageIndex && e.blockId === block.id
+              ? updatedEntry
+              : e
+          )
+        : [...prev, updatedEntry];
+    });
+    setHasUnsavedChanges(true);
+  };
+
+  const handleDeleteTextBlock = (block: PDFTextBlock) => {
+    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
+    setRedoStack([]);
+    setTextEdits((prev) => {
+      const existing = prev.find(
+        (e) => e.pageIndex === block.pageIndex && e.blockId === block.id
+      );
+      const updatedEntry: ExistingTextEdit = existing
+        ? {
+            ...existing,
+            isDeleted: true,
+            updatedAt: getAnnotationTimestamp(),
+          }
+        : {
+            id: generateAnnotationId("txtedit"),
+            blockId: block.id,
+            pageIndex: block.pageIndex,
+            originalBlock: block,
+            currentText: "",
+            currentBounds: { ...block.bounds },
+            deltaX: 0,
+            deltaY: 0,
+            isDeleted: true,
+            updatedAt: getAnnotationTimestamp(),
+          };
+
+      return existing
+        ? prev.map((e) =>
+            e.pageIndex === block.pageIndex && e.blockId === block.id
+              ? updatedEntry
+              : e
+          )
+        : [...prev, updatedEntry];
+    });
+    if (selectedTextBlock?.id === block.id) {
+      setSelectedTextBlock(null);
+    }
+    setHasUnsavedChanges(true);
+    setStatusNotice({
+      type: "info",
+      message: "Text block deleted from content stream (Ctrl+Z to undo).",
+    });
+  };
+
+  const handleRevertTextBlock = (block: PDFTextBlock) => {
+    const exists = textEdits.some(
+      (e) => e.pageIndex === block.pageIndex && e.blockId === block.id
+    );
+    if (!exists) return;
+    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
+    setRedoStack([]);
+    setTextEdits((prev) =>
+      prev.filter(
+        (e) => !(e.pageIndex === block.pageIndex && e.blockId === block.id)
+      )
+    );
+    setHasUnsavedChanges(true);
+  };
+
+  /**
+   * Phase 7.3: Typography styling & font substitution handler (Undo/Redo tracked)
+   */
+  const handleStyleTextBlock = (
+    block: PDFTextBlock,
+    styleUpdate: ExistingTextStyleEdit
+  ) => {
+    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
+    setRedoStack([]);
+    setTextEdits((prev) => {
+      const existing = prev.find(
+        (e) => e.pageIndex === block.pageIndex && e.blockId === block.id
+      );
+      const mergedStyle: ExistingTextStyleEdit = {
+        ...existing?.style,
+        ...styleUpdate,
+      };
+      const updatedEntry: ExistingTextEdit = existing
+        ? {
+            ...existing,
+            style: mergedStyle,
+            isDeleted: false,
+            updatedAt: getAnnotationTimestamp(),
+          }
+        : {
+            id: generateAnnotationId("txtedit"),
+            blockId: block.id,
+            pageIndex: block.pageIndex,
+            originalBlock: block,
+            currentText: block.text,
+            currentBounds: { ...block.bounds },
+            deltaX: 0,
+            deltaY: 0,
+            isDeleted: false,
+            style: mergedStyle,
+            updatedAt: getAnnotationTimestamp(),
+          };
+
+      return existing
+        ? prev.map((e) =>
+            e.pageIndex === block.pageIndex && e.blockId === block.id
+              ? updatedEntry
+              : e
+          )
+        : [...prev, updatedEntry];
+    });
     setHasUnsavedChanges(true);
   };
 
@@ -475,6 +687,7 @@ export default function EditorPage() {
         originalBytes: rawBytes,
         pages,
         annotations,
+        textEdits,
       });
 
       const baseName = document.name.replace(/\.[^/.]+$/, "");
@@ -487,7 +700,7 @@ export default function EditorPage() {
         type: "success",
         message: `Successfully exported "${exportName}" (${pages.length} ${
           pages.length === 1 ? "page" : "pages"
-        }) with annotations.`,
+        })${textEdits.length > 0 ? " with content edits" : " with annotations"}.`,
       });
     } catch (err: unknown) {
       const e = err as { message?: string };
@@ -591,6 +804,7 @@ export default function EditorPage() {
         <EditorCanvasArea
           document={document}
           pdfDocProxy={pdfDocProxy}
+          rawBytes={rawBytes}
           pages={pages}
           selectedPageIndex={selectedPageIndex}
           zoom={zoom}
@@ -608,6 +822,12 @@ export default function EditorPage() {
             setSelectedTextBlock(block);
             if (block) setSelectedAnnotationId(null);
           }}
+          textEdits={textEdits}
+          onEditTextBlock={handleEditTextBlock}
+          onDeleteTextBlock={handleDeleteTextBlock}
+          onMoveTextBlock={handleMoveTextBlock}
+          onStyleTextBlock={handleStyleTextBlock}
+          onRevertTextBlock={handleRevertTextBlock}
           onAddAnnotation={handleAddAnnotation}
           onUpdateAnnotation={handleUpdateAnnotation}
           onDeleteAnnotation={handleDeleteAnnotation}

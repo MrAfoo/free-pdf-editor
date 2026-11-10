@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import {
   FileText,
@@ -18,13 +19,22 @@ import { Dropzone } from "@/components/upload/dropzone";
 import {
   Annotation,
   EditorTool,
+  ExistingTextEdit,
+  ExistingTextStyleEdit,
   PDFDocumentMetadata,
   PDFPageInfo,
   PDFTextBlock,
   ToolSettings,
 } from "@/types/pdf";
+import { ensurePdfWorker } from "@/lib/pdf/load-pdf";
 import { renderPDFPageToCanvas } from "@/lib/pdf/render-pdf";
 import { extractPageText } from "@/lib/pdf/text-extraction";
+import {
+  analyzePageTextCapabilities,
+  buildSinglePagePreviewPdf,
+  hasStyleChanges,
+  type EditingCapability,
+} from "@/lib/pdf/editing-engine";
 import { Button } from "@/components/ui/button";
 import { AnnotationLayer } from "@/components/editor/annotation-layer";
 import { TextLayer } from "@/components/editor/text-layer";
@@ -33,6 +43,7 @@ import { TextPropertiesPanel } from "@/components/editor/text-properties-panel";
 export interface EditorCanvasAreaProps {
   document: PDFDocumentMetadata | null;
   pdfDocProxy: PDFDocumentProxy | null;
+  rawBytes?: Uint8Array | null;
   pages: PDFPageInfo[];
   selectedPageIndex: number;
   zoom: number;
@@ -44,6 +55,15 @@ export interface EditorCanvasAreaProps {
   onSelectAnnotation: (id: string | null) => void;
   selectedTextBlock?: PDFTextBlock | null;
   onSelectTextBlock?: (block: PDFTextBlock | null) => void;
+  textEdits?: ExistingTextEdit[];
+  onEditTextBlock?: (block: PDFTextBlock, newText: string) => void;
+  onDeleteTextBlock?: (block: PDFTextBlock) => void;
+  onMoveTextBlock?: (block: PDFTextBlock, deltaX: number, deltaY: number) => void;
+  onStyleTextBlock?: (
+    block: PDFTextBlock,
+    styleUpdate: ExistingTextStyleEdit
+  ) => void;
+  onRevertTextBlock?: (block: PDFTextBlock) => void;
   onAddAnnotation: (annotation: Annotation) => void;
   onUpdateAnnotation: (annotation: Annotation) => void;
   onDeleteAnnotation: (id: string) => void;
@@ -55,6 +75,7 @@ export interface EditorCanvasAreaProps {
 export function EditorCanvasArea({
   document,
   pdfDocProxy,
+  rawBytes,
   pages,
   selectedPageIndex,
   zoom,
@@ -65,6 +86,12 @@ export function EditorCanvasArea({
   onSelectAnnotation,
   selectedTextBlock: controlledSelectedBlock,
   onSelectTextBlock: controlledOnSelectBlock,
+  textEdits = [],
+  onEditTextBlock,
+  onDeleteTextBlock,
+  onMoveTextBlock,
+  onStyleTextBlock,
+  onRevertTextBlock,
   onAddAnnotation,
   onUpdateAnnotation,
   onDeleteAnnotation,
@@ -77,74 +104,146 @@ export function EditorCanvasArea({
   const [isRendering, setIsRendering] = React.useState(false);
   const [renderError, setRenderError] = React.useState<string | null>(null);
 
-  const [internalSelectedBlock, setInternalSelectedBlock] = React.useState<PDFTextBlock | null>(null);
-  const selectedTextBlock = controlledSelectedBlock !== undefined ? controlledSelectedBlock : internalSelectedBlock;
+  const [internalSelectedBlock, setInternalSelectedBlock] =
+    React.useState<PDFTextBlock | null>(null);
+  const selectedTextBlock =
+    controlledSelectedBlock !== undefined
+      ? controlledSelectedBlock
+      : internalSelectedBlock;
   const handleSelectBlock = controlledOnSelectBlock || setInternalSelectedBlock;
 
+  const [openEditTrigger, setOpenEditTrigger] = React.useState(0);
+  const [openStyleTrigger, setOpenStyleTrigger] = React.useState(0);
   const [pageTextBlocks, setPageTextBlocks] = React.useState<PDFTextBlock[]>([]);
+  const [capabilitiesByBlockId, setCapabilitiesByBlockId] = React.useState<
+    Record<string, EditingCapability>
+  >({});
 
   const isDocumentLoaded = !!document && pages.length > 0 && !!pdfDocProxy;
   const currentPage = pages[selectedPageIndex] || pages[0];
 
-  // Extract text items & blocks for the current page
+  const currentPageEdits = React.useMemo(() => {
+    if (!currentPage) return [];
+    return textEdits.filter(
+      (e) =>
+        e.pageIndex === currentPage.pageIndex &&
+        (e.isDeleted ||
+          e.currentText !== e.originalBlock.text ||
+          Math.abs(e.deltaX) > 1e-3 ||
+          Math.abs(e.deltaY) > 1e-3 ||
+          hasStyleChanges(e.style, e.originalBlock.style.fontSize))
+    );
+  }, [textEdits, currentPage]);
+
+  // Extract text items & blocks + analyze content-stream editing capabilities for the current page
   React.useEffect(() => {
     let isMounted = true;
-    const fetchText = async () => {
+    const fetchTextAndCapabilities = async () => {
       if (!pdfDocProxy || !currentPage) {
-        if (isMounted) setPageTextBlocks([]);
+        if (isMounted) {
+          setPageTextBlocks([]);
+          setCapabilitiesByBlockId({});
+        }
         return;
       }
 
       try {
         const pageProxy = await pdfDocProxy.getPage(currentPage.pageNumber);
         const result = await extractPageText(pageProxy, currentPage.pageIndex);
-        if (isMounted) {
-          setPageTextBlocks(result.blocks);
+        if (!isMounted) return;
+        setPageTextBlocks(result.blocks);
+
+        if (rawBytes && result.blocks.length > 0) {
+          const caps = await analyzePageTextCapabilities(
+            rawBytes,
+            currentPage.pageIndex,
+            result.blocks
+          );
+          if (isMounted) {
+            setCapabilitiesByBlockId(caps);
+          }
+        } else {
+          setCapabilitiesByBlockId({});
         }
       } catch (err) {
         console.warn("Text extraction notice:", err);
         if (isMounted) {
           setPageTextBlocks([]);
+          setCapabilitiesByBlockId({});
         }
       }
     };
 
-    fetchText();
+    fetchTextAndCapabilities();
 
     return () => {
       isMounted = false;
     };
-  }, [pdfDocProxy, currentPage]);
+  }, [pdfDocProxy, rawBytes, currentPage]);
 
   // Deselect text block when page index changes
   React.useEffect(() => {
     setTimeout(() => {
       handleSelectBlock(null);
+      setOpenEditTrigger(0);
+      setOpenStyleTrigger(0);
     }, 0);
   }, [selectedPageIndex, handleSelectBlock]);
 
-  // Render current page whenever document, page index, rotation, or zoom changes
+  // Render current page (live mutated preview PDF when textEdits exist, otherwise original proxy)
   React.useEffect(() => {
     if (!isDocumentLoaded || !pdfDocProxy || !canvasRef.current || !currentPage) {
       return;
     }
 
     let isMounted = true;
+    let previewDocProxy: PDFDocumentProxy | null = null;
     setIsRendering(true);
     setRenderError(null);
 
     const render = async () => {
       try {
         if (!canvasRef.current) return;
-        await renderPDFPageToCanvas(
-          pdfDocProxy,
-          currentPage.pageNumber,
-          canvasRef.current,
-          {
+
+        if (currentPageEdits.length > 0 && rawBytes && rawBytes.byteLength > 0) {
+          ensurePdfWorker();
+          const previewBytes = await buildSinglePagePreviewPdf(
+            rawBytes,
+            currentPage.pageIndex,
+            currentPageEdits,
+            currentPage.rotation
+          );
+          if (!isMounted || !canvasRef.current) return;
+
+          const loadingTask = pdfjsLib.getDocument({
+            data: previewBytes.slice(),
+            isEvalSupported: false,
+            useSystemFonts: true,
+            stopAtErrors: false,
+          });
+          previewDocProxy = await loadingTask.promise;
+          if (!isMounted || !canvasRef.current) {
+            await previewDocProxy.destroy().catch(() => {});
+            previewDocProxy = null;
+            return;
+          }
+
+          await renderPDFPageToCanvas(previewDocProxy, 1, canvasRef.current, {
             scale: zoom,
             rotation: currentPage.rotation,
-          }
-        );
+          });
+        } else {
+          await renderPDFPageToCanvas(
+            pdfDocProxy,
+            currentPage.pageNumber,
+            canvasRef.current,
+            {
+              scale: zoom,
+              rotation: currentPage.rotation,
+            }
+          );
+        }
+
         if (isMounted) {
           setIsRendering(false);
         }
@@ -155,6 +254,11 @@ export function EditorCanvasArea({
           setRenderError(e?.message || "Failed to render PDF page.");
         }
         setIsRendering(false);
+      } finally {
+        if (previewDocProxy) {
+          await previewDocProxy.destroy().catch(() => {});
+          previewDocProxy = null;
+        }
       }
     };
 
@@ -162,14 +266,16 @@ export function EditorCanvasArea({
 
     return () => {
       isMounted = false;
+      if (previewDocProxy) {
+        previewDocProxy.destroy().catch(() => {});
+      }
     };
-  }, [isDocumentLoaded, pdfDocProxy, currentPage, zoom]);
+  }, [isDocumentLoaded, pdfDocProxy, rawBytes, currentPage, currentPageEdits, zoom]);
 
   // Keyboard navigation for pages
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isDocumentLoaded) return;
-      // Ignore if user is typing in an input or textarea
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement
@@ -207,8 +313,8 @@ export function EditorCanvasArea({
               Welcome to the PDF Editor
             </h1>
             <p className="text-xs sm:text-sm text-neutral-500 dark:text-neutral-400 max-w-md mx-auto">
-              Open a PDF file to view, navigate pages, zoom, and organize. All
-              processing runs locally in your browser.
+              Open a PDF file to view, navigate pages, edit existing text, and
+              organize. All processing runs locally in your browser.
             </p>
           </div>
 
@@ -236,9 +342,9 @@ export function EditorCanvasArea({
             <div className="flex flex-col items-center text-center p-3 rounded-xl bg-white/60 dark:bg-neutral-900/60 border border-neutral-200/60 dark:border-neutral-800/60">
               <Type className="w-4 h-4 text-emerald-600 dark:text-emerald-400 mb-1.5" />
               <span className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
-                Text Overlay
+                Edit Text
               </span>
-              <span className="text-[10px] text-neutral-500">Add text on page</span>
+              <span className="text-[10px] text-neutral-500">Content & overlays</span>
             </div>
 
             <div className="flex flex-col items-center text-center p-3 rounded-xl bg-white/60 dark:bg-neutral-900/60 border border-neutral-200/60 dark:border-neutral-800/60">
@@ -258,6 +364,15 @@ export function EditorCanvasArea({
       </main>
     );
   }
+
+  const activeBlockEdit =
+    selectedTextBlock && currentPage
+      ? textEdits.find(
+          (e) =>
+            e.pageIndex === currentPage.pageIndex &&
+            e.blockId === selectedTextBlock.id
+        ) ?? null
+      : null;
 
   // Active Document View
   return (
@@ -305,7 +420,7 @@ export function EditorCanvasArea({
         </div>
       )}
 
-      {/* Document Page Canvas Container with Interactive Annotation Layer */}
+      {/* Document Page Canvas Container with Interactive Text & Annotation Layers */}
       <div className="relative shadow-2xl bg-white dark:bg-neutral-900 rounded-xs border border-neutral-300 dark:border-neutral-800 transition-all duration-75">
         {/* Loading Spinner */}
         {isRendering && (
@@ -325,7 +440,7 @@ export function EditorCanvasArea({
           aria-label={`PDF page ${currentPage.pageNumber}`}
         />
 
-        {/* Existing PDF Text Detection Layer (Phase 7.1) */}
+        {/* Existing PDF Text Detection & Editing Layer (Phase 7.1 & 7.2) */}
         {currentPage && (
           <TextLayer
             pageIndex={currentPage.pageIndex}
@@ -337,9 +452,27 @@ export function EditorCanvasArea({
             selectedBlockId={selectedTextBlock?.id || null}
             onSelectBlock={(block) => {
               handleSelectBlock(block);
+              setOpenEditTrigger(0);
+              setOpenStyleTrigger(0);
               if (block) {
                 onSelectAnnotation(null);
               }
+            }}
+            textEdits={textEdits}
+            capabilitiesByBlockId={capabilitiesByBlockId}
+            onMoveTextBlock={onMoveTextBlock}
+            onDeleteTextBlock={onDeleteTextBlock}
+            onRequestEditBlock={(block) => {
+              handleSelectBlock(block);
+              onSelectAnnotation(null);
+              setOpenStyleTrigger(0);
+              setOpenEditTrigger((n) => n + 1);
+            }}
+            onRequestStyleBlock={(block) => {
+              handleSelectBlock(block);
+              onSelectAnnotation(null);
+              setOpenEditTrigger(0);
+              setOpenStyleTrigger((n) => n + 1);
             }}
           />
         )}
@@ -359,6 +492,8 @@ export function EditorCanvasArea({
               onSelectAnnotation(id);
               if (id) {
                 handleSelectBlock(null);
+                setOpenEditTrigger(0);
+                setOpenStyleTrigger(0);
               }
             }}
             onAddAnnotation={onAddAnnotation}
@@ -369,12 +504,26 @@ export function EditorCanvasArea({
         )}
       </div>
 
-      {/* Selected Text Properties Panel (Phase 7.1) */}
-      {selectedTextBlock && (
-        <div className="mt-4 w-full max-w-xl z-20">
+      {/* Selected Text Properties & Editing Panel (Phase 7.1 & 7.2) */}
+      {selectedTextBlock && !activeBlockEdit?.isDeleted && (
+        <div className="sticky bottom-4 z-30 mt-4 w-full max-w-2xl px-2">
           <TextPropertiesPanel
             selectedBlock={selectedTextBlock}
-            onDeselect={() => handleSelectBlock(null)}
+            onDeselect={() => {
+              handleSelectBlock(null);
+              setOpenEditTrigger(0);
+              setOpenStyleTrigger(0);
+            }}
+            activeEdit={activeBlockEdit}
+            capability={capabilitiesByBlockId[selectedTextBlock.id] ?? null}
+            openEditTrigger={openEditTrigger}
+            openStyleTrigger={openStyleTrigger}
+            onEditText={onEditTextBlock}
+            onDeleteBlock={onDeleteTextBlock}
+            onMoveBlock={onMoveTextBlock}
+            onStyleBlock={onStyleTextBlock}
+            onRevertBlock={onRevertTextBlock}
+            className="shadow-2xl max-h-[45vh] overflow-y-auto"
           />
         </div>
       )}
@@ -385,6 +534,10 @@ export function EditorCanvasArea({
           Page {currentPage.pageNumber} ({Math.round(currentPage.dimensions.width)} ×{" "}
           {Math.round(currentPage.dimensions.height)} pt)
           {currentPage.rotation > 0 && ` • Rotated ${currentPage.rotation}°`}
+          {currentPageEdits.length > 0 &&
+            ` • ${currentPageEdits.length} stream ${
+              currentPageEdits.length === 1 ? "edit" : "edits"
+            } pending`}
         </span>
       </div>
     </main>

@@ -12,6 +12,7 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
+    "@pdf-lib/fontkit": "^1.1.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.64.0",
     "next": "16.4.3",

@@ -7,6 +7,7 @@ import {
 } from "pdf-lib";
 import {
   Annotation,
+  ExistingTextEdit,
   PDFPageInfo,
   TextAnnotation,
   ImageAnnotation,
@@ -14,22 +15,24 @@ import {
   HighlightAnnotation,
 } from "@/types/pdf";
 import { hexToRgb } from "@/lib/pdf/annotations";
+import { applyTextEditsToPageAsync } from "@/lib/pdf/editing-engine";
 
 export interface ExportPdfOptions {
   originalBytes: Uint8Array;
   pages: PDFPageInfo[];
   annotations?: Annotation[];
+  textEdits?: ExistingTextEdit[];
 }
 
 /**
- * Generates an updated PDF binary by applying page reordering, rotations, deletions,
- * and rendering all user annotations (text overlays, drawings, highlights, images)
- * at the exact PDF coordinates using pdf-lib.
+ * Generates an updated PDF binary by applying content-stream text edits, page reordering,
+ * rotations, deletions, and rendering all user annotations (text overlays, drawings,
+ * highlights, images) at the exact PDF coordinates using pdf-lib.
  */
 export async function exportModifiedPDF(
   options: ExportPdfOptions
 ): Promise<Uint8Array> {
-  const { originalBytes, pages, annotations = [] } = options;
+  const { originalBytes, pages, annotations = [], textEdits = [] } = options;
 
   if (!originalBytes || originalBytes.byteLength === 0) {
     throw new Error("No source document bytes provided for export.");
@@ -74,6 +77,21 @@ export async function exportModifiedPDF(
   for (let i = 0; i < copiedPages.length; i++) {
     const copiedPage = copiedPages[i];
     const pageState = activePages[i];
+
+    // Apply existing PDF content-stream text edits & typography styling (Phase 7.2 & 7.3)
+    const pageTextEdits = textEdits.filter(
+      (e) => e.pageIndex === pageState.pageIndex
+    );
+    if (pageTextEdits.length > 0) {
+      const editResult = await applyTextEditsToPageAsync(
+        newPdfDoc,
+        copiedPage,
+        pageTextEdits
+      );
+      if (!editResult.success && editResult.errors.length > 0) {
+        throw new Error(editResult.errors[0]);
+      }
+    }
 
     // Find all annotations attached to this original page
     const pageAnnotations = annotations.filter(

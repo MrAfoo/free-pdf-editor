@@ -102,6 +102,7 @@ export interface ToolSettings {
 export interface EditorSnapshot {
   pages: PDFPageInfo[];
   annotations: Annotation[];
+  textEdits?: ExistingTextEdit[];
 }
 
 export interface EditorState {
@@ -184,6 +185,34 @@ export interface PDFTextSelection {
   blockId: string;
   pageIndex: number;
   block: PDFTextBlock;
+}
+
+/**
+ * Phase 7.2 & 7.3: Pending mutation for an existing PDF text block.
+ * Applied non-destructively in memory for live preview and during export.
+ */
+export interface ExistingTextStyleEdit {
+  fontFamily?: string; // "Helvetica" | "TimesRoman" | "Courier" | "LiberationSans" | customId
+  fontSize?: number; // Target visual font size in PDF points
+  color?: string; // Hex color "#rrggbb"
+  isBold?: boolean;
+  isItalic?: boolean;
+  customFontId?: string;
+  customFontName?: string;
+}
+
+export interface ExistingTextEdit {
+  id: string;
+  blockId: string;
+  pageIndex: number;
+  originalBlock: PDFTextBlock;
+  currentText: string;
+  currentBounds: PDFTextBounds;
+  deltaX: number; // Offset in PDF points relative to originalBlock.bounds.x
+  deltaY: number; // Offset in PDF points relative to originalBlock.bounds.y
+  isDeleted: boolean;
+  style?: ExistingTextStyleEdit;
+  updatedAt: number;
 }
 
 

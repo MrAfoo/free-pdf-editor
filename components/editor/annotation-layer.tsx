@@ -150,6 +150,25 @@ export function AnnotationLayer({
         setEditingTextId(null);
       }
     } else if (activeTool === "text") {
+      // Never spawn another box if user clicked inside an active editor, annotation, or button
+      if (e.target !== containerRef.current) {
+        return;
+      }
+
+      // If an overlay is already being edited, clicking outside saves and closes it cleanly
+      if (editingTextId) {
+        const currentAnnot = annotations.find((a) => a.id === editingTextId);
+        if (currentAnnot && currentAnnot.type === "text") {
+          onUpdateAnnotation({
+            ...currentAnnot,
+            text: editingTextValue,
+          });
+        }
+        setEditingTextId(null);
+        onSelectAnnotation(null);
+        return;
+      }
+
       // Place a new text annotation at click location
       const pdfPt = screenToPdfCoordinates(screenPt, transformOpts);
       const fontSize = toolSettings.fontSize || 16;
@@ -314,10 +333,16 @@ export function AnnotationLayer({
         }
       }
       const targetAnnot = annotations.find((a) => a.id === dragTargetId);
-      if (targetAnnot) {
-        // Compute delta in PDF points
-        const deltaPdfX = dragOffset.x / zoom;
-        const deltaPdfY = -dragOffset.y / zoom;
+      const movedDistance = Math.hypot(dragOffset.x, dragOffset.y);
+      if (targetAnnot && movedDistance > 2) {
+        // Compute delta in PDF points accurately across zoom and page rotation
+        const originPdf = screenToPdfCoordinates({ x: 0, y: 0 }, transformOpts);
+        const endPdf = screenToPdfCoordinates(
+          { x: dragOffset.x, y: dragOffset.y },
+          transformOpts
+        );
+        const deltaPdfX = endPdf.x - originPdf.x;
+        const deltaPdfY = endPdf.y - originPdf.y;
 
         let updated: Annotation;
         if (targetAnnot.type === "draw") {
@@ -352,6 +377,14 @@ export function AnnotationLayer({
    * Start dragging an annotation
    */
   const handleStartDrag = (e: React.PointerEvent, annotId: string) => {
+    const targetEl = e.target as HTMLElement | null;
+    if (
+      editingTextId === annotId ||
+      targetEl?.closest("button, textarea, input, [data-annotation-editor='true']")
+    ) {
+      return;
+    }
+
     e.stopPropagation();
     try {
       containerRef.current?.setPointerCapture(e.pointerId);
@@ -486,11 +519,12 @@ export function AnnotationLayer({
 
               {isSelected && screenPts[0] && (
                 <div
-                  className="absolute z-30 flex items-center gap-1 bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 shadow-md rounded-md p-1 -translate-y-8"
+                  className="absolute z-30 flex items-center gap-1 bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 shadow-md rounded-md p-1 -translate-y-8 pointer-events-auto"
                   style={{
                     left: screenPts[0].x,
                     top: screenPts[0].y,
                   }}
+                  onPointerDown={(e) => e.stopPropagation()}
                   onClick={(e) => e.stopPropagation()}
                 >
                   <span className="text-[10px] text-neutral-500 font-medium px-1">
@@ -498,7 +532,12 @@ export function AnnotationLayer({
                   </span>
                   <button
                     type="button"
-                    onClick={() => onDeleteAnnotation(annot.id)}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteAnnotation(annot.id);
+                      onSelectAnnotation(null);
+                    }}
                     title="Delete pen drawing"
                     aria-label="Delete drawing"
                     className="p-1 rounded-sm text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40"
@@ -546,16 +585,30 @@ export function AnnotationLayer({
               <div className="w-full h-full relative">
                 {editingTextId === annot.id ? (
                   <div
-                    className="absolute -top-1 -left-1 w-[calc(100%+8px)] z-30 bg-white dark:bg-neutral-900 p-1.5 rounded-md shadow-xl border border-blue-500 flex flex-col gap-1.5"
+                    data-annotation-editor="true"
+                    className="absolute -top-1 -left-1 min-w-[200px] w-[calc(100%+8px)] z-40 bg-white dark:bg-neutral-900 p-1.5 rounded-md shadow-xl border border-blue-500 flex flex-col gap-1.5 pointer-events-auto cursor-default"
+                    onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => e.stopPropagation()}
                   >
                     <textarea
                       value={editingTextValue}
                       onChange={(e) => setEditingTextValue(e.target.value)}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setEditingTextId(null);
+                        } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          handleSaveTextEdit(annot as TextAnnotation);
+                        }
+                      }}
                       rows={2}
                       autoFocus
                       aria-label="Edit text overlay"
-                      className="w-full text-xs p-1 rounded-sm border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-1 focus:ring-blue-500 resize-none"
+                      className="w-full text-xs p-1 rounded-sm border border-neutral-300 dark:border-neutral-700 bg-neutral-50 dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-1 focus:ring-blue-500 resize-y select-text cursor-text"
                     />
                     <div className="flex items-center justify-between">
                       <span className="text-[10px] text-neutral-400">
@@ -564,7 +617,11 @@ export function AnnotationLayer({
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => setEditingTextId(null)}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setEditingTextId(null);
+                          }}
                           className="p-1 rounded-sm text-neutral-500 hover:bg-neutral-100 dark:hover:bg-neutral-800"
                           title="Cancel"
                           aria-label="Cancel text edit"
@@ -573,9 +630,11 @@ export function AnnotationLayer({
                         </button>
                         <button
                           type="button"
-                          onClick={() =>
-                            handleSaveTextEdit(annot as TextAnnotation)
-                          }
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSaveTextEdit(annot as TextAnnotation);
+                          }}
                           className="px-2 py-0.5 rounded-sm bg-blue-600 text-white text-[11px] font-medium hover:bg-blue-700 flex items-center gap-1"
                           title="Save text"
                           aria-label="Save text edit"
@@ -633,7 +692,9 @@ export function AnnotationLayer({
             {/* Selected Annotation Actions Floating Bar */}
             {isSelected && editingTextId !== annot.id && (
               <div
-                className="absolute -top-8 left-0 z-30 flex items-center gap-1 bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 shadow-md rounded-md p-1 cursor-move"
+                className={`absolute ${
+                  posY < 36 ? "top-full mt-1.5" : "-top-8"
+                } left-0 z-30 flex items-center gap-1 bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 shadow-md rounded-md p-1 cursor-move`}
                 onClick={(e) => e.stopPropagation()}
                 onPointerDown={(e) => {
                   if (activeTool === "select") handleStartDrag(e, annot.id);
@@ -647,7 +708,9 @@ export function AnnotationLayer({
                 {annot.type === "text" && (
                   <button
                     type="button"
-                    onClick={() => {
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
                       setEditingTextId(annot.id);
                       setEditingTextValue((annot as TextAnnotation).text);
                     }}
@@ -661,7 +724,9 @@ export function AnnotationLayer({
 
                 <button
                   type="button"
-                  onClick={() => {
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
                     onDeleteAnnotation(annot.id);
                     onSelectAnnotation(null);
                   }}
