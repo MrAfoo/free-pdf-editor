@@ -21,6 +21,7 @@ export const EDITOR_SHORTCUTS_LIST: ShortcutEntry[] = [
   { keys: ["+", "="], description: "Zoom in" },
   { keys: ["-"], description: "Zoom out" },
   { keys: ["0"], description: "Reset zoom to 100%" },
+  { keys: ["Ctrl/⌘", "F"], description: "Find text in document" },
   { keys: ["Ctrl/⌘", "Z"], description: "Undo last change" },
   { keys: ["Ctrl/⌘", "Y"], description: "Redo change" },
   { keys: ["Delete"], description: "Delete selected annotation" },

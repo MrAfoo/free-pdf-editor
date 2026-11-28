@@ -18,6 +18,10 @@
   - **Date:** 2026-11-28
   - **Branch:** `p03-performance`
   - **Notes:** Completed all 6 P03 sub-steps with individual commits: (1) cached parsed source `PDFDocument` by `rawBytes` identity in `source-doc-cache.ts`; (2) debounced live preview rebuilds (`120ms`) using latest edits + cancelling stale builds in `canvas-area.tsx`; (3) virtualized `EditorSidebar` thumbnails with `IntersectionObserver` (`rootMargin: "200px"`), visible ±5 window, and >100-page eviction; (4) moved heavy `pdf-lib` operations into `pdf.worker.ts` + `worker-client.ts` with non-neutering buffer copies, progress callbacks, and automatic main-thread fallback; (5) added soft warnings at `50 MB / 300 pages` and raised hard limits to `150 MB / 1000 pages`; (6) deduplicated Undo/Redo image payloads via `history-assets.ts`.
+- [x] **P04 — Text search (`Ctrl+F`)**
+  - **Date:** 2026-11-28
+  - **Branch:** `p04-text-search`
+  - **Notes:** Added `lib/pdf/search.ts` (`searchDocumentText` with literal escaping, case/whole-word options, multi-item rects, `textEdits` support, ~10-page cooperative yielding, and `AbortSignal`), floating `SearchBar` (`Ctrl/Cmd+F`, `Enter`/`Shift+Enter`, `Esc`), `SearchHighlightLayer` (yellow/orange highlights across zoom & rotation), and TopBar Search icon.
 
 ---
 

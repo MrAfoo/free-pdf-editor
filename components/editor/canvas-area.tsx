@@ -46,6 +46,8 @@ import { Button } from "@/components/ui/button";
 import { AnnotationLayer } from "@/components/editor/annotation-layer";
 import { ImageLayer } from "@/components/editor/image-layer";
 import { ImagePropertiesPanel } from "@/components/editor/image-properties-panel";
+import { SearchHighlightLayer } from "@/components/editor/search-highlight-layer";
+import type { PdfSearchMatch } from "@/lib/pdf/search";
 import { TextLayer } from "@/components/editor/text-layer";
 import { TextPropertiesPanel } from "@/components/editor/text-properties-panel";
 
@@ -146,10 +148,13 @@ export interface EditorCanvasAreaProps {
   onPageChange: (newIndex: number) => void;
   onFileSelect: (file: File) => void;
   imageInputRef?: React.RefObject<HTMLInputElement | null>;
+  searchMatches?: PdfSearchMatch[];
+  activeSearchMatchId?: string | null;
 }
 
 const EMPTY_TEXT_EDITS: ExistingTextEdit[] = [];
 const EMPTY_IMAGE_EDITS: ExistingImageEdit[] = [];
+const EMPTY_SEARCH_MATCHES: PdfSearchMatch[] = [];
 
 export function EditorCanvasArea({
   document,
@@ -188,6 +193,8 @@ export function EditorCanvasArea({
   onPageChange,
   onFileSelect,
   imageInputRef,
+  searchMatches = EMPTY_SEARCH_MATCHES,
+  activeSearchMatchId = null,
 }: EditorCanvasAreaProps) {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
@@ -853,6 +860,19 @@ export function EditorCanvasArea({
           role="img"
           aria-label={`PDF page ${currentPage.pageNumber}`}
         />
+
+        {/* Document Text Search Highlight Layer */}
+        {currentPage && (
+          <SearchHighlightLayer
+            matches={searchMatches.filter(
+              (m) => m.pageIndex === currentPage.pageIndex
+            )}
+            activeMatchId={activeSearchMatchId}
+            dimensions={currentPage.dimensions}
+            rotation={currentPage.rotation}
+            zoom={zoom}
+          />
+        )}
 
         {/* Existing PDF Embedded Image Detection & Editing Layer */}
         {currentPage && (

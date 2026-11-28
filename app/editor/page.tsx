@@ -13,10 +13,12 @@ import {
   EditorCanvasArea,
 } from "@/components/editor/canvas-area";
 import { ShortcutsDialog } from "@/components/editor/shortcuts-dialog";
+import { SearchBar } from "@/components/editor/search-bar";
 import {
   isEditableTarget,
   resolveEditorShortcut,
 } from "@/lib/pdf/shortcuts";
+import { searchDocumentText, type PdfSearchMatch } from "@/lib/pdf/search";
 import { StatusMessage } from "@/components/ui/status-message";
 import {
   Dialog,
@@ -108,6 +110,15 @@ export default function EditorPage() {
   const [fitMode, setFitMode] = React.useState<CanvasFitMode>("none");
   const fitToWidth = fitMode === "width";
   const [shortcutsDialogOpen, setShortcutsDialogOpen] = React.useState(false);
+
+  // Document text search (P04)
+  const [isSearchOpen, setIsSearchOpen] = React.useState(false);
+  const [searchQuery, setSearchQuery] = React.useState("");
+  const [searchCaseSensitive, setSearchCaseSensitive] = React.useState(false);
+  const [searchWholeWord, setSearchWholeWord] = React.useState(false);
+  const [searchMatches, setSearchMatches] = React.useState<PdfSearchMatch[]>([]);
+  const [activeMatchIndex, setActiveMatchIndex] = React.useState<number>(-1);
+  const [isSearching, setIsSearching] = React.useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = React.useState<boolean>(true);
   const [hasUnsavedChanges, setHasUnsavedChanges] =
     React.useState<boolean>(false);
@@ -238,19 +249,116 @@ export default function EditorPage() {
     setZoom(1.0);
   }, []);
 
-  // Keyboard shortcuts for Undo/Redo, tool switching, zoom, and shortcuts help
+  const selectedPageIndexRef = React.useRef(selectedPageIndex);
+  React.useEffect(() => {
+    selectedPageIndexRef.current = selectedPageIndex;
+  });
+
+  // Run document-wide lazy search whenever query, options, edits, or page order change
+  React.useEffect(() => {
+    if (!isSearchOpen || !pdfDocProxy || searchQuery.length === 0) {
+      const clearTimer = setTimeout(() => {
+        setSearchMatches((prev) => (prev.length === 0 ? prev : []));
+        setActiveMatchIndex((prev) => (prev === -1 ? prev : -1));
+        setIsSearching(false);
+      }, 0);
+      return () => clearTimeout(clearTimer);
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      setIsSearching(true);
+      try {
+        const res = await searchDocumentText(pdfDocProxy, searchQuery, textEdits, {
+          caseSensitive: searchCaseSensitive,
+          wholeWord: searchWholeWord,
+          signal: controller.signal,
+          pagesOrder: pages,
+        });
+        if (controller.signal.aborted || res.aborted) return;
+
+        setSearchMatches(res.matches);
+        if (res.matches.length === 0) {
+          setActiveMatchIndex(-1);
+        } else {
+          const curViewIdx = selectedPageIndexRef.current;
+          const onCurrentPageIdx = res.matches.findIndex(
+            (m) => m.viewPageIndex === curViewIdx
+          );
+          const nextActive = onCurrentPageIdx >= 0 ? onCurrentPageIdx : 0;
+          setActiveMatchIndex(nextActive);
+          if (onCurrentPageIdx < 0) {
+            setSelectedPageIndex(res.matches[0].viewPageIndex);
+          }
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsSearching(false);
+        }
+      }
+    }, 80);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    isSearchOpen,
+    pdfDocProxy,
+    searchQuery,
+    searchCaseSensitive,
+    searchWholeWord,
+    textEdits,
+    pages,
+  ]);
+
+  const handleNextSearchMatch = React.useCallback(() => {
+    if (searchMatches.length === 0) return;
+    const nextIdx = (activeMatchIndex + 1) % searchMatches.length;
+    setActiveMatchIndex(nextIdx);
+    const target = searchMatches[nextIdx];
+    if (target) {
+      setSelectedPageIndex(target.viewPageIndex);
+    }
+  }, [searchMatches, activeMatchIndex]);
+
+  const handlePrevSearchMatch = React.useCallback(() => {
+    if (searchMatches.length === 0) return;
+    const prevIdx =
+      (activeMatchIndex - 1 + searchMatches.length) % searchMatches.length;
+    setActiveMatchIndex(prevIdx);
+    const target = searchMatches[prevIdx];
+    if (target) {
+      setSelectedPageIndex(target.viewPageIndex);
+    }
+  }, [searchMatches, activeMatchIndex]);
+
+  const handleCloseSearch = React.useCallback(() => {
+    setIsSearchOpen(false);
+    setSearchMatches([]);
+    setActiveMatchIndex(-1);
+    setIsSearching(false);
+  }, []);
+
+  // Keyboard shortcuts for Undo/Redo, Ctrl+F search, tool switching, zoom, and shortcuts help
   React.useEffect(() => {
     const isDocOpen = !!document && !!pdfDocProxy;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isEditableTarget(e.target)) {
-        return;
-      }
-
       const isMac =
         typeof navigator !== "undefined" &&
         navigator.platform.toUpperCase().indexOf("MAC") >= 0;
       const isModifier = isMac ? e.metaKey : e.ctrlKey;
+
+      if (isModifier && e.key.toLowerCase() === "f" && isDocOpen) {
+        e.preventDefault();
+        setIsSearchOpen(true);
+        return;
+      }
+
+      if (isEditableTarget(e.target)) {
+        return;
+      }
 
       if (isModifier && e.key.toLowerCase() === "z") {
         e.preventDefault();
@@ -355,6 +463,11 @@ export default function EditorPage() {
     setZoom(1.0);
     setFitMode("none");
     setHasUnsavedChanges(false);
+    setIsSearchOpen(false);
+    setSearchQuery("");
+    setSearchMatches([]);
+    setActiveMatchIndex(-1);
+    setIsSearching(false);
   };
 
   /**
@@ -1112,6 +1225,32 @@ export default function EditorPage() {
         isSidebarOpen={isSidebarOpen}
         onToggleSidebar={() => setIsSidebarOpen(!isSidebarOpen)}
         hasUnsavedChanges={hasUnsavedChanges}
+        onSearchClick={() =>
+          setIsSearchOpen((prev) => {
+            if (prev) {
+              setSearchMatches([]);
+              setActiveMatchIndex(-1);
+              setIsSearching(false);
+            }
+            return !prev;
+          })
+        }
+      />
+
+      <SearchBar
+        open={isSearchOpen && !!document && !!pdfDocProxy}
+        query={searchQuery}
+        onQueryChange={setSearchQuery}
+        caseSensitive={searchCaseSensitive}
+        onToggleCaseSensitive={() => setSearchCaseSensitive((v) => !v)}
+        wholeWord={searchWholeWord}
+        onToggleWholeWord={() => setSearchWholeWord((v) => !v)}
+        matchesCount={searchMatches.length}
+        activeMatchIndex={activeMatchIndex}
+        isSearching={isSearching}
+        onNext={handleNextSearchMatch}
+        onPrev={handlePrevSearchMatch}
+        onClose={handleCloseSearch}
       />
 
       {/* Contextual Toolbar */}
@@ -1206,6 +1345,12 @@ export default function EditorPage() {
           onPageChange={setSelectedPageIndex}
           onFileSelect={handleDropzoneFile}
           imageInputRef={imageInputRef}
+          searchMatches={isSearchOpen ? searchMatches : undefined}
+          activeSearchMatchId={
+            isSearchOpen && activeMatchIndex >= 0
+              ? searchMatches[activeMatchIndex]?.id ?? null
+              : null
+          }
         />
       </div>
 
