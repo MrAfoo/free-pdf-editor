@@ -122,6 +122,7 @@ export interface EditorState {
 export interface FileValidationResult {
   valid: boolean;
   error?: string;
+  warning?: string;
 }
 
 export interface ToolDefinition {

@@ -1,7 +1,9 @@
 import { FileValidationResult } from "@/types/pdf";
 
-export const DEFAULT_MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
-export const DEFAULT_MAX_PAGE_COUNT = 500;
+export const SOFT_WARN_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
+export const DEFAULT_MAX_FILE_SIZE_BYTES = 150 * 1024 * 1024; // 150 MB
+export const SOFT_WARN_PAGE_COUNT = 300;
+export const DEFAULT_MAX_PAGE_COUNT = 1000;
 export const SUPPORTED_PDF_MIME_TYPES = ["application/pdf"];
 export const SUPPORTED_IMAGE_MIME_TYPES = [
   "image/jpeg",
@@ -11,6 +13,7 @@ export const SUPPORTED_IMAGE_MIME_TYPES = [
 
 export interface ValidatePdfOptions {
   maxSizeBytes?: number;
+  softWarnSizeBytes?: number;
 }
 
 /**
@@ -21,6 +24,7 @@ export function validatePdfFile(
   options: ValidatePdfOptions = {}
 ): FileValidationResult {
   const maxSize = options.maxSizeBytes ?? DEFAULT_MAX_FILE_SIZE_BYTES;
+  const softWarnSize = options.softWarnSizeBytes ?? SOFT_WARN_FILE_SIZE_BYTES;
 
   if (!file) {
     return { valid: false, error: "No file was provided." };
@@ -53,6 +57,14 @@ export function validatePdfFile(
     return {
       valid: false,
       error: `Unsupported MIME type "${file.type}". Please upload a standard PDF document.`,
+    };
+  }
+
+  if (maxSize > softWarnSize && file.size > softWarnSize) {
+    const sizeMB = Math.round(file.size / (1024 * 1024));
+    return {
+      valid: true,
+      warning: `Large PDF detected (${sizeMB} MB). Browser processing may take longer.`,
     };
   }
 
@@ -101,7 +113,8 @@ export function validateImageFile(
  */
 export function validatePageCount(
   pageCount: number,
-  maxPages: number = DEFAULT_MAX_PAGE_COUNT
+  maxPages: number = DEFAULT_MAX_PAGE_COUNT,
+  softWarnPages: number = SOFT_WARN_PAGE_COUNT
 ): FileValidationResult {
   if (pageCount <= 0) {
     return { valid: false, error: "The document contains no valid pages." };
@@ -111,6 +124,13 @@ export function validatePageCount(
     return {
       valid: false,
       error: `Document has ${pageCount} pages, exceeding the safe browser limit of ${maxPages} pages. To prevent browser memory exhaustion, please split the document first.`,
+    };
+  }
+
+  if (maxPages > softWarnPages && pageCount > softWarnPages) {
+    return {
+      valid: true,
+      warning: `Large document detected (${pageCount} pages). Rendering and export may run slower in browser memory.`,
     };
   }
 

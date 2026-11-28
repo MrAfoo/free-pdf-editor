@@ -25,6 +25,7 @@ import { StatusMessage } from "@/components/ui/status-message";
 import { type MergeInputItem } from "@/lib/pdf/tools";
 import { runMergePDFDocuments } from "@/lib/pdf/worker-client";
 import { downloadPdfBytes } from "@/lib/pdf/export-pdf";
+import { validatePdfFile } from "@/lib/validation/file-validation";
 import { formatBytes } from "@/lib/utils";
 
 interface UploadedPdfItem {
@@ -57,20 +58,18 @@ export default function MergePdfPage() {
 
     const newItems: UploadedPdfItem[] = [];
     const errors: string[] = [];
+    const warnings: string[] = [];
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
+      const validation = validatePdfFile(file);
 
-      // Validate PDF MIME / extension
-      if (!file.name.toLowerCase().endsWith(".pdf") && file.type !== "application/pdf") {
-        errors.push(`"${file.name}" is not a PDF file.`);
+      if (!validation.valid) {
+        errors.push(`"${file.name}": ${validation.error || "Invalid PDF file."}`);
         continue;
       }
-
-      // Max size limit: 50MB
-      if (file.size > 50 * 1024 * 1024) {
-        errors.push(`"${file.name}" exceeds the 50 MB limit.`);
-        continue;
+      if (validation.warning) {
+        warnings.push(`"${file.name}": ${validation.warning}`);
       }
 
       try {
@@ -102,6 +101,11 @@ export default function MergePdfPage() {
       setStatusNotice({
         type: "error",
         message: errors.join(" "),
+      });
+    } else if (warnings.length > 0) {
+      setStatusNotice({
+        type: "warning",
+        message: warnings.join(" "),
       });
     }
 

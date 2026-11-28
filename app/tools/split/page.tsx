@@ -116,6 +116,12 @@ export default function SplitPdfPage() {
       setRawBytes(loaded.rawBytes);
       setDocumentMeta(loaded.metadata);
       setPages(loaded.pages);
+      if (loaded.warnings && loaded.warnings.length > 0) {
+        setStatusNotice({
+          type: "warning",
+          message: loaded.warnings.join(" "),
+        });
+      }
 
       // Default: select first page
       setSelectedIndices([0]);

@@ -12,6 +12,7 @@ export interface LoadedPDFDocument {
   pages: PDFPageInfo[];
   rawBytes: Uint8Array;
   pdfDocProxy: PDFDocumentProxy;
+  warnings?: string[];
   destroy: () => Promise<void>;
 }
 
@@ -45,6 +46,7 @@ export async function loadPDFDocument(
   let fileName = options.fileName || "document.pdf";
   let fileSize = 0;
   let lastModified: number | undefined;
+  const warnings: string[] = [];
 
   if (source instanceof File) {
     const validation = validatePdfFile(source, {
@@ -52,6 +54,9 @@ export async function loadPDFDocument(
     });
     if (!validation.valid) {
       throw new Error(validation.error || "Invalid PDF file.");
+    }
+    if (validation.warning) {
+      warnings.push(validation.warning);
     }
     fileName = source.name;
     fileSize = source.size;
@@ -94,6 +99,9 @@ export async function loadPDFDocument(
         // Safe disposal
       }
       throw new Error(pageCountValidation.error);
+    }
+    if (pageCountValidation.warning) {
+      warnings.push(pageCountValidation.warning);
     }
 
     if (numPages <= 0) {
@@ -146,6 +154,7 @@ export async function loadPDFDocument(
       pages,
       rawBytes,
       pdfDocProxy,
+      warnings,
       destroy,
     };
   } catch (error: unknown) {

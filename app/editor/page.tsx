@@ -369,12 +369,21 @@ export default function EditorPage() {
       setSelectedPageIndex(0);
       setZoom(1.0);
       setHasUnsavedChanges(false);
-      setStatusNotice({
-        type: "success",
-        message: `Successfully loaded "${file.name}" (${loaded.metadata.pageCount} ${
-          loaded.metadata.pageCount === 1 ? "page" : "pages"
-        }).`,
-      });
+      if (loaded.warnings && loaded.warnings.length > 0) {
+        setStatusNotice({
+          type: "warning",
+          message: `Loaded "${file.name}" (${loaded.metadata.pageCount} ${
+            loaded.metadata.pageCount === 1 ? "page" : "pages"
+          }). ${loaded.warnings.join(" ")}`,
+        });
+      } else {
+        setStatusNotice({
+          type: "success",
+          message: `Successfully loaded "${file.name}" (${loaded.metadata.pageCount} ${
+            loaded.metadata.pageCount === 1 ? "page" : "pages"
+          }).`,
+        });
+      }
     } catch (err: unknown) {
       const error = err as { message?: string };
       setStatusNotice({
