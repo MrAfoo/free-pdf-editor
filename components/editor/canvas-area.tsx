@@ -35,11 +35,13 @@ import { ensurePdfWorker } from "@/lib/pdf/load-pdf";
 import { renderPDFPageToCanvas } from "@/lib/pdf/render-pdf";
 import { extractPageText } from "@/lib/pdf/text-extraction";
 import {
-  analyzePageContent,
-  buildSinglePagePreviewPdf,
   hasStyleChanges,
   type EditingCapability,
 } from "@/lib/pdf/editing-engine";
+import {
+  runAnalyzePageContent,
+  runBuildSinglePagePreviewPdf,
+} from "@/lib/pdf/worker-client";
 import { Button } from "@/components/ui/button";
 import { AnnotationLayer } from "@/components/editor/annotation-layer";
 import { ImageLayer } from "@/components/editor/image-layer";
@@ -396,7 +398,7 @@ export function EditorCanvasArea({
         setPageTextBlocks(result.blocks);
 
         if (rawBytes && rawBytes.byteLength > 0) {
-          const analysis = await analyzePageContent(
+          const analysis = await runAnalyzePageContent(
             rawBytes,
             currentPage.pageIndex,
             result.blocks
@@ -500,7 +502,7 @@ export function EditorCanvasArea({
 
         if (useMutatedPreview && latest.rawBytes) {
           ensurePdfWorker();
-          const previewBytes = await buildSinglePagePreviewPdf(
+          const previewBytes = await runBuildSinglePagePreviewPdf(
             latest.rawBytes,
             latestPage.pageIndex,
             latest.currentPageEdits,

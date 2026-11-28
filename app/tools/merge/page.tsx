@@ -22,7 +22,8 @@ import { Footer } from "@/components/layout/footer";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { StatusMessage } from "@/components/ui/status-message";
-import { mergePDFDocuments, MergeInputItem } from "@/lib/pdf/tools";
+import { type MergeInputItem } from "@/lib/pdf/tools";
+import { runMergePDFDocuments } from "@/lib/pdf/worker-client";
 import { downloadPdfBytes } from "@/lib/pdf/export-pdf";
 import { formatBytes } from "@/lib/utils";
 
@@ -154,7 +155,7 @@ export default function MergePdfPage() {
         name: item.name,
       }));
 
-      const mergedBytes = await mergePDFDocuments(mergePayload);
+      const mergedBytes = await runMergePDFDocuments(mergePayload);
       const totalPages = items.reduce((acc, curr) => acc + curr.pageCount, 0);
 
       downloadPdfBytes(mergedBytes, "merged-document.pdf");

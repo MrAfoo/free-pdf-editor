@@ -31,7 +31,8 @@ import { GlobalDropOverlay } from "@/components/upload/global-drop-overlay";
 import { getAndClearPendingPdfFile } from "@/lib/pdf/pending-file";
 import { loadPDFDocument } from "@/lib/pdf/load-pdf";
 import { rotatePage, reorderPages, deletePage } from "@/lib/pdf/page-operations";
-import { exportModifiedPDF, downloadPdfBytes } from "@/lib/pdf/export-pdf";
+import { downloadPdfBytes } from "@/lib/pdf/export-pdf";
+import { runExportModifiedPDF } from "@/lib/pdf/worker-client";
 import {
   generateAnnotationId,
   getAnnotationTimestamp,
@@ -1008,7 +1009,7 @@ export default function EditorPage() {
     setStatusNotice(null);
 
     try {
-      const exportedBytes = await exportModifiedPDF({
+      const exportedBytes = await runExportModifiedPDF({
         originalBytes: rawBytes,
         pages,
         annotations,
