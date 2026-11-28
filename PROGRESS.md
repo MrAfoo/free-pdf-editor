@@ -10,10 +10,10 @@
   - **Date:** 2026-11-28
   - **Branch:** `p01-quick-fixes`
   - **Notes:** Completed all 6 P01 fixes and tests: (1) container `ResizeObserver` Fit Width & Fit Page respecting 90°/270° rotation, `scrollbarGutter: "stable"` + 50ms debounce, validated `Page [input] of N` jump box, and `Fit Width` / `Fit Page` toolbar buttons; (2) `V`/`H`/`T`/`D`/`+`/`=`/`-`/`0`/`?` shortcuts ignoring editable targets and `Ctrl`/`Meta`/`Alt`, plus `ShortcutsDialog`; (3) mouse drag-to-pan for Hand tool with `touchAction: "pan-x pan-y"`; (4) `Tab`/`Shift+Tab` Dialog focus trap + focus restore; (5) updated stale copy in `app/page.tsx` and `toolbar.tsx`; (6) `.ttf,.otf` accept filter and SFNT header check in `registerCustomFont`. Verified with `tsc --noEmit`, `eslint`, and `vitest run` (`28` files, `157` tests).
-- [ ] **STEP C — P02: Test safety net**
-  - **Date:** Pending
+- [x] **STEP C — P02: Test safety net**
+  - **Date:** 2026-11-28
   - **Branch:** `p02-tests`
-  - **Notes:** Pending STEP B.
+  - **Notes:** Added `tests/unit/editor-page.test.tsx`, `tests/unit/editor-shell-components.test.tsx`, `tests/unit/utils-and-render.test.ts`, and `tests/corpus.test.ts` covering `tests/corpus/*.pdf` (including expected clean failures for `encrypted-password-corpus123.pdf` and `broken-truncated.pdf`, plus full load/extract/analyze/no-op-export checks for all other corpus PDFs). Fixed minimal cleanup bug in `renderPageThumbnail` (`canvas.width = canvas.height = 0` moved into `finally`).
 - [ ] **STEP D — P03: Performance**
   - **Date:** Pending
   - **Branch:** `p03-performance`
