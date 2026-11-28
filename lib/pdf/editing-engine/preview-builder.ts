@@ -1,6 +1,7 @@
 import { degrees, PDFDocument } from "pdf-lib";
 import { ExistingImageEdit, ExistingTextEdit } from "@/types/pdf";
 import { applyImageEditsToPageAsync } from "./image-mutator";
+import { getCachedSourcePdfDocument } from "./source-doc-cache";
 import { applyTextEditsToPageAsync } from "./text-mutator";
 
 /**
@@ -15,9 +16,7 @@ export async function buildSinglePagePreviewPdf(
   rotation: number = 0,
   pageImageEdits: ExistingImageEdit[] = []
 ): Promise<Uint8Array> {
-  const sourceDoc = await PDFDocument.load(originalBytes, {
-    ignoreEncryption: false,
-  });
+  const sourceDoc = await getCachedSourcePdfDocument(originalBytes);
   const previewDoc = await PDFDocument.create();
   const [copiedPage] = await previewDoc.copyPages(sourceDoc, [pageIndex]);
 

@@ -10,4 +10,5 @@ export * from "./image-extractor";
 export * from "./image-mutator";
 export * from "./text-mutator";
 export * from "./preview-builder";
+export * from "./source-doc-cache";
 

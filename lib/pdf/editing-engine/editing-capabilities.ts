@@ -1,5 +1,6 @@
-import { PDFDocument, PDFPage } from "pdf-lib";
+import { PDFPage } from "pdf-lib";
 import { ExistingTextStyleEdit, PDFTextBlock } from "@/types/pdf";
+import { getCachedSourcePdfDocument } from "./source-doc-cache";
 import { validateTextWithFontStyle } from "@/lib/pdf/font-manager";
 import {
   bytesToLatin1,
@@ -230,7 +231,7 @@ export async function analyzePageTextCapabilities(
     return result;
   }
 
-  const pdfDoc = await PDFDocument.load(rawBytes, { ignoreEncryption: false });
+  const pdfDoc = await getCachedSourcePdfDocument(rawBytes);
   const pages = pdfDoc.getPages();
   if (pageIndex < 0 || pageIndex >= pages.length) {
     for (const block of blocks) {
@@ -262,7 +263,7 @@ export async function analyzePageContent(
     return { capabilitiesByBlockId: {}, images: [] };
   }
 
-  const pdfDoc = await PDFDocument.load(rawBytes, { ignoreEncryption: false });
+  const pdfDoc = await getCachedSourcePdfDocument(rawBytes);
   const pages = pdfDoc.getPages();
   if (pageIndex < 0 || pageIndex >= pages.length) {
     const outOfBounds: Record<string, EditingCapability> = {};
