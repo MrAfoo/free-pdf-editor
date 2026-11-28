@@ -30,6 +30,40 @@ export interface EditorSidebarProps {
   onMovePage?: (fromIndex: number, toIndex: number) => void;
 }
 
+/**
+ * Computes the set of 0-based page indices whose thumbnails should be retained/rendered
+ * around currently visible items and `selectedPageIndex`.
+ */
+export function computeThumbnailWindow(
+  visibleIndices: Set<number>,
+  selectedPageIndex: number,
+  totalPages: number,
+  margin: number = 5
+): Set<number> {
+  const windowSet = new Set<number>();
+  if (totalPages <= 0) return windowSet;
+
+  const anchors = new Set<number>();
+  visibleIndices.forEach((idx) => {
+    if (idx >= 0 && idx < totalPages) anchors.add(idx);
+  });
+  if (selectedPageIndex >= 0 && selectedPageIndex < totalPages) {
+    anchors.add(selectedPageIndex);
+  } else if (anchors.size === 0) {
+    anchors.add(0);
+  }
+
+  anchors.forEach((anchor) => {
+    const start = Math.max(0, anchor - margin);
+    const end = Math.min(totalPages - 1, anchor + margin);
+    for (let i = start; i <= end; i++) {
+      windowSet.add(i);
+    }
+  });
+
+  return windowSet;
+}
+
 export function EditorSidebar({
   isOpen,
   onClose,
@@ -46,8 +80,17 @@ export function EditorSidebar({
 
   // Cache thumbnail URLs by pageNumber and rotation
   const [thumbnails, setThumbnails] = React.useState<Record<string, string>>({});
+  const thumbnailsRef = React.useRef(thumbnails);
+  React.useEffect(() => {
+    thumbnailsRef.current = thumbnails;
+  });
+
   const [prevDocProxy, setPrevDocProxy] = React.useState<PDFDocumentProxy | null>(pdfDocProxy);
-  const isGeneratingRef = React.useRef(false);
+  const scrollContainerRef = React.useRef<HTMLDivElement>(null);
+  const itemRefs = React.useRef<Map<number, HTMLDivElement>>(new Map());
+  const [visibleIndices, setVisibleIndices] = React.useState<Set<number>>(
+    () => new Set()
+  );
 
   // Drag and drop state
   const [draggedIndex, setDraggedIndex] = React.useState<number | null>(null);
@@ -57,23 +100,113 @@ export function EditorSidebar({
   if (prevDocProxy !== pdfDocProxy) {
     setPrevDocProxy(pdfDocProxy);
     setThumbnails({});
+    setVisibleIndices(new Set());
   }
 
-  // Sequentially generate thumbnails for pages that don't have one yet
+  // Track visible thumbnail cards via IntersectionObserver (rootMargin 200px)
   React.useEffect(() => {
-    if (!pdfDocProxy || pages.length === 0 || isGeneratingRef.current) {
+    if (
+      typeof IntersectionObserver === "undefined" ||
+      !scrollContainerRef.current ||
+      pages.length === 0
+    ) {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setVisibleIndices((prev) => {
+          const next = new Set(prev);
+          let changed = false;
+          for (const entry of entries) {
+            const rawIdx = (entry.target as HTMLElement).dataset.pageIndex;
+            if (rawIdx === undefined) continue;
+            const idx = Number(rawIdx);
+            if (Number.isNaN(idx)) continue;
+            if (entry.isIntersecting) {
+              if (!next.has(idx)) {
+                next.add(idx);
+                changed = true;
+              }
+            } else if (next.has(idx)) {
+              next.delete(idx);
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      },
+      {
+        root: scrollContainerRef.current,
+        rootMargin: "200px",
+      }
+    );
+
+    itemRefs.current.forEach((el) => {
+      observer.observe(el);
+    });
+
+    return () => {
+      observer.disconnect();
+    };
+  }, [pages.length, isOpen]);
+
+  // Lazily render only visible +/- 5 thumbnails and evict far thumbnails above 100 pages
+  React.useEffect(() => {
+    if (!pdfDocProxy || pages.length === 0) {
       return;
     }
 
     let isMounted = true;
+    const renderWindow = computeThumbnailWindow(
+      visibleIndices,
+      selectedPageIndex,
+      pages.length,
+      5
+    );
 
     const generateMissingThumbnails = async () => {
-      isGeneratingRef.current = true;
+      if (pages.length > 100) {
+        await Promise.resolve();
+        if (!isMounted) return;
+        const keepWindow = computeThumbnailWindow(
+          visibleIndices,
+          selectedPageIndex,
+          pages.length,
+          15
+        );
+        const allowedKeys = new Set<string>();
+        keepWindow.forEach((idx) => {
+          const p = pages[idx];
+          if (p) {
+            allowedKeys.add(`${p.pageNumber}-${p.rotation}`);
+          }
+        });
 
-      for (const page of pages) {
+        setThumbnails((prev) => {
+          const entries = Object.entries(prev);
+          let evicted = false;
+          const next: Record<string, string> = {};
+          for (const [k, v] of entries) {
+            if (allowedKeys.has(k)) {
+              next[k] = v;
+            } else {
+              evicted = true;
+            }
+          }
+          return evicted ? next : prev;
+        });
+      }
+
+      const indicesToRender = Array.from(renderWindow).sort((a, b) => a - b);
+
+      for (const idx of indicesToRender) {
         if (!isMounted) break;
+        const page = pages[idx];
+        if (!page) continue;
+
         const key = `${page.pageNumber}-${page.rotation}`;
-        if (!thumbnails[key]) {
+        if (!thumbnailsRef.current[key]) {
           try {
             const dataUrl = await renderPageThumbnail(
               pdfDocProxy,
@@ -82,18 +215,19 @@ export function EditorSidebar({
               page.rotation
             );
             if (isMounted && dataUrl) {
-              setThumbnails((prev) => ({
-                ...prev,
-                [key]: dataUrl,
-              }));
+              setThumbnails((prev) => {
+                if (prev[key] === dataUrl) return prev;
+                return {
+                  ...prev,
+                  [key]: dataUrl,
+                };
+              });
             }
           } catch {
             // Safe fallback if thumbnail render fails
           }
         }
       }
-
-      isGeneratingRef.current = false;
     };
 
     generateMissingThumbnails();
@@ -101,7 +235,7 @@ export function EditorSidebar({
     return () => {
       isMounted = false;
     };
-  }, [pdfDocProxy, pages, thumbnails]);
+  }, [pdfDocProxy, pages, visibleIndices, selectedPageIndex]);
 
   const handleDragStart = (e: React.DragEvent<HTMLDivElement>, index: number) => {
     e.dataTransfer.setData("text/plain", String(index));
@@ -261,7 +395,10 @@ export function EditorSidebar({
         </div>
 
         {/* Thumbnail List or Empty State */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+        <div
+          ref={scrollContainerRef}
+          className="flex-1 overflow-y-auto p-4 space-y-3"
+        >
           {!hasPages ? (
             <div className="h-full flex flex-col items-center justify-center text-center p-4">
               <div className="w-10 h-10 rounded-xl bg-neutral-200/60 dark:bg-neutral-800/80 flex items-center justify-center text-neutral-400 mb-3">
@@ -285,6 +422,14 @@ export function EditorSidebar({
               return (
                 <div
                   key={`${page.pageIndex}-${index}`}
+                  ref={(el) => {
+                    if (el) {
+                      itemRefs.current.set(index, el);
+                    } else {
+                      itemRefs.current.delete(index);
+                    }
+                  }}
+                  data-page-index={index}
                   role="button"
                   tabIndex={0}
                   draggable={hasPages}
