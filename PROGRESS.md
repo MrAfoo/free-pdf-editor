@@ -1,0 +1,39 @@
+# PDF Editor Implementation Progress
+
+## Step Checklist
+
+- [x] **STEP A — Read-only check & audit findings**
+  - **Date:** 2026-11-28
+  - **Branch:** none (read-only inspection; checked on `master`)
+  - **Notes:** Verified `TextAnnotation` & `ImageAnnotation` capabilities in `annotation-layer.tsx`, `export-pdf.ts`, `toolbar.tsx`, and `types/pdf.ts`. Note: `PDF_EDITOR_PROMPTS.md` was not present in the repo root on disk, so P12/P13 diffs could not be written to that file directly (trimmed P12/P13 text documented below and reported). Note also that P01 changes and `tests/corpus/` already exist uncommitted in the working tree on `master`.
+- [ ] **STEP B — P01: Quick fixes**
+  - **Date:** Pending
+  - **Branch:** `p01-quick-fixes`
+  - **Notes:** Awaiting user `"continue"`.
+- [ ] **STEP C — P02: Test safety net**
+  - **Date:** Pending
+  - **Branch:** `p02-tests`
+  - **Notes:** Pending STEP B.
+- [ ] **STEP D — P03: Performance**
+  - **Date:** Pending
+  - **Branch:** `p03-performance`
+  - **Notes:** Pending STEP C.
+
+---
+
+## Findings
+
+| capability | yes/no | evidence |
+|---|---|---|
+| 1a. `TextAnnotation` resized after placement | **Yes** | `RESIZE_CORNERS` (`nw`, `ne`, `sw`, `se`) rendered when `canResize` is true (`isSelected && activeTool === "select" && editingTextId !== annot.id && (annot.type === "image" \|\| annot.type === "text")`) in `components/editor/annotation-layer.tsx` (lines 41–71, 705–768); `computeResizedScreenRect` + `screenRectToPdfRect` update `width` (min `40pt`) and `height` (min `18pt`) on pointer up (`lines 417–483`). |
+| 1b. Export wraps `TextAnnotation` text inside its width | **No** | `exportModifiedPDF` splits only on explicit newlines via `(textAnnot.text \|\| "").split("\n")` and calls `copiedPage.drawText(line, { x, y, size, font, color })` without `maxWidth` or glyph-width wrapping (`lib/pdf/export-pdf.ts`, lines 131–159). Screen preview uses CSS `whitespace-pre-wrap break-words` (`components/editor/annotation-layer.tsx`, line 852), so export can differ from on-screen wrapping. |
+| 2a. `ImageAnnotation` resized after placement | **Yes** | Corner resize handles (`nw`, `ne`, `sw`, `se`) rendered when `canResize` is true in `components/editor/annotation-layer.tsx` (lines 705–768); `handleStartInteraction` (`lines 505–540`) + `computeResizedScreenRect` (`lines 401–425`) lock aspect ratio by default for `"image"` (`Shift` toggles free resize) and update `x`, `y`, `width` (min `12pt`), `height` (min `12pt`) (`lines 473–484`). (`computeResizedScreenRect` is shared from `lib/pdf/annotations.ts`, lines 211–274.) |
+| 2b. `ImageAnnotation` rotated after placement | **No** | No per-annotation rotation handle, angle state, or rotate control exists in `components/editor/annotation-layer.tsx` (lines 871–943), and `exportModifiedPDF` calls `copiedPage.drawImage(embeddedImage, { x, y, width, height })` without passing `rotate` or reading `imageAnnot.rotation` (`lib/pdf/export-pdf.ts`, lines 183–190). |
+| 3a. Fonts available to `TextAnnotation` | **Standard 14 subset only** (`Helvetica`, `TimesRoman`, `Courier`) | Restricted by type `fontFamily: "Helvetica" \| "TimesRoman" \| "Courier"` (`types/pdf.ts`, line 62), toolbar `<select>` options (`components/editor/toolbar.tsx`, lines 438–450), and `getStandardFont` (`lib/pdf/export-pdf.ts`, lines 67–82). Custom uploaded fonts and bundled Liberation Sans TTF are not supported for `TextAnnotation`. |
+| 3b. Colors available to `TextAnnotation` | **4 presets in UI** (`#000000`, `#2563eb`, `#dc2626`, `#16a34a`) | Toolbar exposes `colorPalette` with Black, Blue, Red, and Green swatches only (`components/editor/toolbar.tsx`, lines 119–124, 456–470); default is `#000000` (`toolbar.tsx`, line 37). No arbitrary/hex color input or post-placement color picker exists. Export parses any hex via `hexToRgb` (`lib/pdf/export-pdf.ts`, line 134). |
+| 3c. Bold / Italic supported on `TextAnnotation` | **No** | `TextAnnotation` has no `isBold` or `isItalic` properties (`types/pdf.ts`, lines 57–63), toolbar has no bold/italic toggles (`components/editor/toolbar.tsx`, lines 409–473), and `getStandardFont` embeds only regular `StandardFonts.Helvetica` / `TimesRoman` / `Courier` (`lib/pdf/export-pdf.ts`, lines 67–82). |
+
+### Reference Gap-Only Specs for Missing File `PDF_EDITOR_PROMPTS.md` (P12 & P13)
+
+- **P12 gaps only:** Add `isBold`, `isItalic`, `customFontId`, `align` and widen `fontFamily` to `string` in `types/pdf.ts`; add post-placement floating controls on selected `TextAnnotation` (font family/custom TTF, size, free hex color input, bold/italic, alignment) and edge width/height handles if needed alongside existing corner resize handles (`annotation-layer.tsx`); update `export-pdf.ts` `case "text"` to use `embedFontForStyle` (`font-manager.ts`), greedy + hard word wrap via `font.widthOfTextAtSize` within `annot.width`, and WinAnsi-to-LiberationSans fallback via `validateTextWithFontStyle`.
+- **P13 gaps only:** Keep existing shared `computeResizedScreenRect` (`lib/pdf/annotations.ts`) and corner resize handles (`AnnotationLayer`), add per-image rotate 90° button + free rotation input/handle to `AnnotationLayer`, pass `rotate: degrees(...)` with visual-center `x`/`y` compensation in `export-pdf.ts` `case "image"`, and reuse `embedImageDataUrl` from `image-mutator.ts` instead of duplicating PNG/JPG decoding.
