@@ -38,6 +38,14 @@ import {
   getAnnotationTimestamp,
 } from "@/lib/pdf/annotations";
 import {
+  clearImageAssetStore,
+  createImageAssetStore,
+  dehydrateHistorySnapshot,
+  rehydrateHistorySnapshot,
+  type DehydratedEditorHistorySnapshot,
+  type ImageAssetStore,
+} from "@/lib/pdf/history-assets";
+import {
   Annotation,
   EditorTool,
   ExistingImageEdit,
@@ -51,13 +59,6 @@ import {
   PDFTextBlock,
   ToolSettings,
 } from "@/types/pdf";
-
-interface EditorHistorySnapshot {
-  pages: PDFPageInfo[];
-  annotations: Annotation[];
-  textEdits: ExistingTextEdit[];
-  imageEdits: ExistingImageEdit[];
-}
 
 function toEmbeddableDataUrl(
   rawDataUrl: string,
@@ -118,9 +119,14 @@ export default function EditorPage() {
     message: string;
   } | null>(null);
 
-  // Undo / Redo history stacks for page and annotation operations
-  const [undoStack, setUndoStack] = React.useState<EditorHistorySnapshot[]>([]);
-  const [redoStack, setRedoStack] = React.useState<EditorHistorySnapshot[]>([]);
+  // Undo / Redo history stacks for page and annotation operations (deduplicated image assets)
+  const imageAssetStoreRef = React.useRef<ImageAssetStore>(createImageAssetStore());
+  const [undoStack, setUndoStack] = React.useState<
+    DehydratedEditorHistorySnapshot[]
+  >([]);
+  const [redoStack, setRedoStack] = React.useState<
+    DehydratedEditorHistorySnapshot[]
+  >([]);
 
   // Unsaved changes confirmation dialog
   const [confirmDialogOpen, setConfirmDialogOpen] = React.useState(false);
@@ -168,11 +174,16 @@ export default function EditorPage() {
   const handleUndo = React.useCallback(() => {
     setUndoStack((currentUndo) => {
       if (currentUndo.length === 0) return currentUndo;
-      const previous = currentUndo[currentUndo.length - 1];
-      setRedoStack((currentRedo) => [
-        ...currentRedo,
+      const store = imageAssetStoreRef.current;
+      const previous = rehydrateHistorySnapshot(
+        currentUndo[currentUndo.length - 1],
+        store
+      );
+      const dehydratedCurrent = dehydrateHistorySnapshot(
         { pages, annotations, textEdits, imageEdits },
-      ]);
+        store
+      );
+      setRedoStack((currentRedo) => [...currentRedo, dehydratedCurrent]);
       setPages(previous.pages);
       setAnnotations(previous.annotations);
       setTextEdits(previous.textEdits);
@@ -185,11 +196,16 @@ export default function EditorPage() {
   const handleRedo = React.useCallback(() => {
     setRedoStack((currentRedo) => {
       if (currentRedo.length === 0) return currentRedo;
-      const next = currentRedo[currentRedo.length - 1];
-      setUndoStack((currentUndo) => [
-        ...currentUndo,
+      const store = imageAssetStoreRef.current;
+      const next = rehydrateHistorySnapshot(
+        currentRedo[currentRedo.length - 1],
+        store
+      );
+      const dehydratedCurrent = dehydrateHistorySnapshot(
         { pages, annotations, textEdits, imageEdits },
-      ]);
+        store
+      );
+      setUndoStack((currentUndo) => [...currentUndo, dehydratedCurrent]);
       setPages(next.pages);
       setAnnotations(next.annotations);
       setTextEdits(next.textEdits);
@@ -332,6 +348,7 @@ export default function EditorPage() {
     setSelectedAnnotationId(null);
     setSelectedTextBlock(null);
     setSelectedImageItem(null);
+    clearImageAssetStore(imageAssetStoreRef.current);
     setUndoStack([]);
     setRedoStack([]);
     setSelectedPageIndex(0);
@@ -461,10 +478,11 @@ export default function EditorPage() {
   };
 
   const pushHistorySnapshot = () => {
-    setUndoStack((prev) => [
-      ...prev,
+    const dehydrated = dehydrateHistorySnapshot(
       { pages, annotations, textEdits, imageEdits },
-    ]);
+      imageAssetStoreRef.current
+    );
+    setUndoStack((prev) => [...prev, dehydrated]);
     setRedoStack([]);
   };
 

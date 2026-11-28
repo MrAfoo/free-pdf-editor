@@ -14,7 +14,18 @@ import {
   runExportModifiedPDF,
   setPdfWorkerFactory,
 } from "@/lib/pdf/worker-client";
-import { ExistingTextEdit, PDFTextBlock } from "@/types/pdf";
+import {
+  clearImageAssetStore,
+  createImageAssetStore,
+  dehydrateHistorySnapshot,
+  rehydrateHistorySnapshot,
+} from "@/lib/pdf/history-assets";
+import {
+  ExistingImageEdit,
+  ExistingTextEdit,
+  ImageAnnotation,
+  PDFTextBlock,
+} from "@/types/pdf";
 
 async function createTextSamplePdfBytes(text = "Sample Text"): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -185,5 +196,95 @@ describe("P03.4 — Worker RPC Client, Non-Neutering Transfers & Main-Thread Fal
     resetPdfWorkerClient();
     const fallbackAgain = await runBuildSinglePagePreviewPdf(rawBytes, 0, [], 0, []);
     expect(fallbackAgain.byteLength).toBeGreaterThan(100);
+  });
+});
+
+describe("P03.6 — Undo History Image Asset Deduplication", () => {
+  it("stores repeated imageDataUrl/replacementDataUrl strings once in asset store and rehydrates faithfully", () => {
+    const store = createImageAssetStore();
+    const overlayDataUrl = "data:image/png;base64," + "A".repeat(4096);
+    const replacementDataUrl = "data:image/png;base64," + "B".repeat(4096);
+
+    const imgAnnot: ImageAnnotation = {
+      id: "img-annot-1",
+      type: "image",
+      pageIndex: 0,
+      x: 50,
+      y: 100,
+      width: 150,
+      height: 100,
+      imageDataUrl: overlayDataUrl,
+      originalWidth: 300,
+      originalHeight: 200,
+      aspectRatio: 1.5,
+      createdAt: 1000,
+    };
+
+    const imgEdit: ExistingImageEdit = {
+      id: "img-edit-1",
+      imageId: "p0-img0",
+      pageIndex: 0,
+      originalImage: {
+        id: "p0-img0",
+        pageIndex: 0,
+        pageNumber: 1,
+        imageKey: "Im1",
+        occurrenceIndex: 0,
+        isInlineImage: false,
+        isImageMask: false,
+        naturalWidth: 200,
+        naturalHeight: 100,
+        aspectRatio: 2,
+        bounds: { x: 10, y: 20, width: 200, height: 100 },
+        ctm: [200, 0, 0, 100, 10, 20],
+        streamPath: [],
+      },
+      currentBounds: { x: 20, y: 30, width: 200, height: 100 },
+      isDeleted: false,
+      replacementDataUrl,
+      replacementNaturalWidth: 200,
+      replacementNaturalHeight: 100,
+      lockAspectRatio: true,
+      updatedAt: 2000,
+    };
+
+    const snapshots = Array.from({ length: 10 }, (_, idx) =>
+      dehydrateHistorySnapshot(
+        {
+          pages: [],
+          annotations: [{ ...imgAnnot, x: 50 + idx * 5 }],
+          textEdits: [],
+          imageEdits: [{ ...imgEdit, updatedAt: 2000 + idx }],
+        },
+        store
+      )
+    );
+
+    // 10 snapshots with identical base64 strings allocate only 2 entries total in the asset table
+    expect(store.idToUrl.size).toBe(2);
+    for (const snap of snapshots) {
+      const dehydratedAnnot = snap.annotations[0] as {
+        imageDataUrl?: string;
+        imageAssetId?: string;
+      };
+      const dehydratedEdit = snap.imageEdits[0] as {
+        replacementDataUrl?: string;
+        replacementAssetId?: string;
+      };
+      expect(dehydratedAnnot.imageDataUrl).toBeUndefined();
+      expect(dehydratedAnnot.imageAssetId).toBe("img_asset_1");
+      expect(dehydratedEdit.replacementDataUrl).toBeUndefined();
+      expect(dehydratedEdit.replacementAssetId).toBe("img_asset_2");
+    }
+
+    const restored = rehydrateHistorySnapshot(snapshots[9], store);
+    expect((restored.annotations[0] as ImageAnnotation).imageDataUrl).toBe(
+      overlayDataUrl
+    );
+    expect((restored.annotations[0] as ImageAnnotation).x).toBe(95);
+    expect(restored.imageEdits[0].replacementDataUrl).toBe(replacementDataUrl);
+
+    clearImageAssetStore(store);
+    expect(store.idToUrl.size).toBe(0);
   });
 });

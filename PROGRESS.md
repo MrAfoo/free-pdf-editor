@@ -14,10 +14,10 @@
   - **Date:** 2026-11-28
   - **Branch:** `p02-tests`
   - **Notes:** Added `tests/unit/editor-page.test.tsx`, `tests/unit/editor-shell-components.test.tsx`, `tests/unit/utils-and-render.test.ts`, and `tests/corpus.test.ts` covering `tests/corpus/*.pdf` (including expected clean failures for `encrypted-password-corpus123.pdf` and `broken-truncated.pdf`, plus full load/extract/analyze/no-op-export checks for all other corpus PDFs). Fixed minimal cleanup bug in `renderPageThumbnail` (`canvas.width = canvas.height = 0` moved into `finally`).
-- [ ] **STEP D — P03: Performance**
-  - **Date:** Pending
+- [x] **STEP D — P03: Performance**
+  - **Date:** 2026-11-28
   - **Branch:** `p03-performance`
-  - **Notes:** Pending STEP C.
+  - **Notes:** Completed all 6 P03 sub-steps with individual commits: (1) cached parsed source `PDFDocument` by `rawBytes` identity in `source-doc-cache.ts`; (2) debounced live preview rebuilds (`120ms`) using latest edits + cancelling stale builds in `canvas-area.tsx`; (3) virtualized `EditorSidebar` thumbnails with `IntersectionObserver` (`rootMargin: "200px"`), visible ±5 window, and >100-page eviction; (4) moved heavy `pdf-lib` operations into `pdf.worker.ts` + `worker-client.ts` with non-neutering buffer copies, progress callbacks, and automatic main-thread fallback; (5) added soft warnings at `50 MB / 300 pages` and raised hard limits to `150 MB / 1000 pages`; (6) deduplicated Undo/Redo image payloads via `history-assets.ts`.
 
 ---
 
