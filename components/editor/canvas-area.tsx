@@ -438,7 +438,26 @@ export function EditorCanvasArea({
     setOpenStyleTrigger(0);
   }, [selectedPageIndex]);
 
-  // Render current page (live mutated preview PDF when textEdits or imageEdits exist)
+  const renderGenerationRef = React.useRef(0);
+  const lastRenderContextRef = React.useRef<string>("");
+  const latestPreviewInputsRef = React.useRef({
+    rawBytes,
+    currentPage,
+    currentPageEdits,
+    currentPageImageEdits,
+    zoom,
+  });
+  React.useEffect(() => {
+    latestPreviewInputsRef.current = {
+      rawBytes,
+      currentPage,
+      currentPageEdits,
+      currentPageImageEdits,
+      zoom,
+    };
+  });
+
+  // Render current page (debounced live preview rebuilds when stream edits change; cancels stale builds)
   React.useEffect(() => {
     if (!isDocumentLoaded || !pdfDocProxy || !canvasRef.current || !currentPage) {
       return;
@@ -446,27 +465,55 @@ export function EditorCanvasArea({
 
     let isMounted = true;
     let previewDocProxy: PDFDocumentProxy | null = null;
-    setIsRendering(true);
-    setRenderError(null);
+    let activeLoadingTask: { destroy?: () => Promise<void> } | null = null;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const render = async () => {
+    const pageContextKey = `${currentPage.pageIndex}:${currentPage.rotation}:${zoom}`;
+    const hasStreamEdits =
+      (currentPageEdits.length > 0 || currentPageImageEdits.length > 0) &&
+      !!rawBytes &&
+      rawBytes.byteLength > 0;
+    const shouldDebounce =
+      hasStreamEdits && lastRenderContextRef.current === pageContextKey;
+    lastRenderContextRef.current = pageContextKey;
+
+    const myGen = ++renderGenerationRef.current;
+
+    const runRender = async () => {
+      if (!isMounted || renderGenerationRef.current !== myGen || !canvasRef.current) {
+        return;
+      }
+
+      const latest = latestPreviewInputsRef.current;
+      const latestPage = latest.currentPage;
+      if (!latestPage || !canvasRef.current) return;
+
+      setIsRendering(true);
+      setRenderError(null);
+
       try {
-        if (!canvasRef.current) return;
+        const useMutatedPreview =
+          (latest.currentPageEdits.length > 0 ||
+            latest.currentPageImageEdits.length > 0) &&
+          !!latest.rawBytes &&
+          latest.rawBytes.byteLength > 0;
 
-        if (
-          (currentPageEdits.length > 0 || currentPageImageEdits.length > 0) &&
-          rawBytes &&
-          rawBytes.byteLength > 0
-        ) {
+        if (useMutatedPreview && latest.rawBytes) {
           ensurePdfWorker();
           const previewBytes = await buildSinglePagePreviewPdf(
-            rawBytes,
-            currentPage.pageIndex,
-            currentPageEdits,
-            currentPage.rotation,
-            currentPageImageEdits
+            latest.rawBytes,
+            latestPage.pageIndex,
+            latest.currentPageEdits,
+            latestPage.rotation,
+            latest.currentPageImageEdits
           );
-          if (!isMounted || !canvasRef.current) return;
+          if (
+            !isMounted ||
+            renderGenerationRef.current !== myGen ||
+            !canvasRef.current
+          ) {
+            return;
+          }
 
           const loadingTask = pdfjsLib.getDocument({
             data: previewBytes.slice(),
@@ -474,34 +521,39 @@ export function EditorCanvasArea({
             useSystemFonts: true,
             stopAtErrors: false,
           });
+          activeLoadingTask = loadingTask;
           previewDocProxy = await loadingTask.promise;
-          if (!isMounted || !canvasRef.current) {
+          if (
+            !isMounted ||
+            renderGenerationRef.current !== myGen ||
+            !canvasRef.current
+          ) {
             await previewDocProxy.destroy().catch(() => {});
             previewDocProxy = null;
             return;
           }
 
           await renderPDFPageToCanvas(previewDocProxy, 1, canvasRef.current, {
-            scale: zoom,
-            rotation: currentPage.rotation,
+            scale: latest.zoom,
+            rotation: latestPage.rotation,
           });
         } else {
           await renderPDFPageToCanvas(
             pdfDocProxy,
-            currentPage.pageNumber,
+            latestPage.pageNumber,
             canvasRef.current,
             {
-              scale: zoom,
-              rotation: currentPage.rotation,
+              scale: latest.zoom,
+              rotation: latestPage.rotation,
             }
           );
         }
 
-        if (isMounted) {
+        if (isMounted && renderGenerationRef.current === myGen) {
           setIsRendering(false);
         }
       } catch (err: unknown) {
-        if (!isMounted) return;
+        if (!isMounted || renderGenerationRef.current !== myGen) return;
         const e = err as { name?: string; message?: string };
         if (e?.name !== "RenderingCancelledException") {
           setRenderError(e?.message || "Failed to render PDF page.");
@@ -515,10 +567,23 @@ export function EditorCanvasArea({
       }
     };
 
-    render();
+    if (shouldDebounce) {
+      debounceTimer = setTimeout(() => {
+        runRender();
+      }, 120);
+    } else {
+      runRender();
+    }
 
     return () => {
       isMounted = false;
+      renderGenerationRef.current += 1;
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+      }
+      if (activeLoadingTask?.destroy) {
+        activeLoadingTask.destroy().catch(() => {});
+      }
       if (previewDocProxy) {
         previewDocProxy.destroy().catch(() => {});
       }
