@@ -69,7 +69,7 @@ export function EditorToolbar({
       id: "select",
       label: "Select",
       icon: MousePointer,
-      description: "Select, move, or delete overlays (V)",
+      description: "Select & edit PDF text, embedded images, or overlays (V)",
     },
     {
       id: "hand",

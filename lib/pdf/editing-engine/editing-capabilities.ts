@@ -1,4 +1,4 @@
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, PDFPage } from "pdf-lib";
 import { ExistingTextStyleEdit, PDFTextBlock } from "@/types/pdf";
 import { validateTextWithFontStyle } from "@/lib/pdf/font-manager";
 import {
@@ -9,10 +9,12 @@ import {
   parseContentStream,
 } from "./content-stream-parser";
 import { inspectPageFonts, validateTextForFont } from "./encoding";
+import { extractPageImagesFromLeaf } from "./image-extractor";
 import { locateTextBlockInStream } from "./text-locator";
 import {
   EditingCapability,
   FontResourceInfo,
+  PageContentAnalysis,
   StreamExtractionSummary,
   TextEditLocation,
 } from "./types";
@@ -187,6 +189,33 @@ export function validateReplacementForCapability(
   return { valid: true };
 }
 
+function computeTextCapabilitiesForPage(
+  page: PDFPage,
+  blocks: PDFTextBlock[]
+): Record<string, EditingCapability> {
+  const result: Record<string, EditingCapability> = {};
+  if (blocks.length === 0) return result;
+
+  const fontMap = inspectPageFonts(page.node);
+  const streamBytes = extractPageContentStreamBytes(page.node);
+  const rawStreamText = bytesToLatin1(streamBytes);
+  const parsed = parseContentStream(rawStreamText);
+  const summary = extractStreamTextOps(parsed, fontMap, page.node);
+  const cropBoxOffset = getPageCropBoxOffset(page.node);
+
+  for (const block of blocks) {
+    const location = locateTextBlockInStream(
+      block,
+      summary.textOps,
+      fontMap,
+      cropBoxOffset
+    );
+    result[block.id] = evaluateBlockCapability(location, summary);
+  }
+
+  return result;
+}
+
 /**
  * Analyzes all extracted PDFTextBlocks on a page against its actual PDF content stream
  * (non-destructively; never mutates rawBytes) and returns a capability map keyed by block.id.
@@ -217,24 +246,46 @@ export async function analyzePageTextCapabilities(
     return result;
   }
 
-  const page = pages[pageIndex];
-  const fontMap = inspectPageFonts(page.node);
-  const streamBytes = extractPageContentStreamBytes(page.node);
-  const rawStreamText = bytesToLatin1(streamBytes);
-  const parsed = parseContentStream(rawStreamText);
-  const summary = extractStreamTextOps(parsed, fontMap, page.node);
-  const cropBoxOffset = getPageCropBoxOffset(page.node);
+  return computeTextCapabilitiesForPage(pages[pageIndex], blocks);
+}
 
-  for (const block of blocks) {
-    const location = locateTextBlockInStream(
-      block,
-      summary.textOps,
-      fontMap,
-      cropBoxOffset
-    );
-    result[block.id] = evaluateBlockCapability(location, summary);
+/**
+ * Inspects a single PDF page in one pass, returning BOTH text editing capabilities
+ * and all painted embedded images (including nested Form XObjects).
+ */
+export async function analyzePageContent(
+  rawBytes: Uint8Array,
+  pageIndex: number,
+  blocks: PDFTextBlock[]
+): Promise<PageContentAnalysis> {
+  if (!rawBytes || rawBytes.byteLength === 0) {
+    return { capabilitiesByBlockId: {}, images: [] };
   }
 
-  return result;
+  const pdfDoc = await PDFDocument.load(rawBytes, { ignoreEncryption: false });
+  const pages = pdfDoc.getPages();
+  if (pageIndex < 0 || pageIndex >= pages.length) {
+    const outOfBounds: Record<string, EditingCapability> = {};
+    for (const block of blocks) {
+      outOfBounds[block.id] = {
+        canEditText: false,
+        canDelete: false,
+        canMove: false,
+        canStyle: false,
+        mode: "unsupported",
+        reason: "Page index out of bounds in PDF binary.",
+      };
+    }
+    return { capabilitiesByBlockId: outOfBounds, images: [] };
+  }
+
+  const page = pages[pageIndex];
+  const capabilitiesByBlockId = computeTextCapabilitiesForPage(page, blocks);
+  const { imageItems } = extractPageImagesFromLeaf(page.node, pageIndex);
+
+  return {
+    capabilitiesByBlockId,
+    images: imageItems,
+  };
 }
 

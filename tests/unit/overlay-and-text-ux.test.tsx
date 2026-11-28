@@ -198,6 +198,129 @@ describe("AnnotationLayer Overlay Editor & Delete UX", () => {
     expect(screen.getByTestId("annotation-count").textContent).toBe("0");
     expect(screen.queryByText("Removable Text")).toBeNull();
   });
+
+  it("reopens placed TextAnnotation for editing on click (text tool) and double-click (select tool)", () => {
+    const textAnnot: TextAnnotation = {
+      id: "txt-reedit",
+      type: "text",
+      pageIndex: 0,
+      x: 100,
+      y: 300,
+      width: 160,
+      height: 28,
+      text: "Editable Label",
+      fontSize: 16,
+      color: "#000000",
+      fontFamily: "Helvetica",
+      createdAt: 1700000000000,
+    };
+
+    const { rerender } = render(
+      <StatefulAnnotationHarness
+        initialTool="text"
+        initialAnnotations={[textAnnot]}
+        initialSelectedId={null}
+      />
+    );
+
+    // 1) In 'text' tool: clicking a saved TextAnnotation opens the inline editor directly
+    fireEvent.click(screen.getByText("Editable Label"));
+    const editorInTextMode = screen.getByLabelText("Edit text overlay") as HTMLTextAreaElement;
+    expect(editorInTextMode.value).toBe("Editable Label");
+    fireEvent.change(editorInTextMode, { target: { value: "Edited Once" } });
+    fireEvent.click(screen.getByLabelText("Save text edit"));
+    expect(screen.queryByLabelText("Edit text overlay")).toBeNull();
+    expect(screen.getByText("Edited Once")).toBeTruthy();
+
+    // 2) In 'select' tool: clicking then double-clicking opens editor without setPointerCapture blocking
+    rerender(
+      <AnnotationLayer
+        pageIndex={0}
+        rotation={0}
+        dimensions={{ width: 612, height: 792 }}
+        zoom={1}
+        activeTool="select"
+        toolSettings={defaultToolSettings}
+        annotations={[{ ...textAnnot, text: "Edited Once" }]}
+        selectedAnnotationId="txt-reedit"
+        onSelectAnnotation={vi.fn()}
+        onAddAnnotation={vi.fn()}
+        onUpdateAnnotation={vi.fn()}
+        onDeleteAnnotation={vi.fn()}
+      />
+    );
+
+    const editFloatingBtn = screen.getByLabelText("Edit text content");
+    expect(editFloatingBtn.textContent).toContain("Edit");
+
+    const labelEl = screen.getByText("Edited Once");
+    fireEvent.pointerDown(labelEl, { button: 0, clientX: 120, clientY: 480 });
+    fireEvent.pointerUp(window, { clientX: 120, clientY: 480 });
+    expect(HTMLElement.prototype.setPointerCapture).not.toHaveBeenCalled();
+
+    fireEvent.dblClick(labelEl);
+    const editorInSelectMode = screen.getByLabelText("Edit text overlay") as HTMLTextAreaElement;
+    expect(editorInSelectMode.value).toBe("Edited Once");
+  });
+
+  it("resizes uploaded ImageAnnotation proportionally by default and freely with Shift via corner handles", () => {
+    const imgAnnot: ImageAnnotation = {
+      id: "img-resize",
+      type: "image",
+      pageIndex: 0,
+      x: 100,
+      y: 400,
+      width: 150,
+      height: 100,
+      imageDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      originalWidth: 300,
+      originalHeight: 200,
+      aspectRatio: 1.5,
+      createdAt: 1700000000000,
+    };
+
+    const onUpdate = vi.fn();
+
+    render(
+      <AnnotationLayer
+        pageIndex={0}
+        rotation={0}
+        dimensions={{ width: 612, height: 792 }}
+        zoom={1}
+        activeTool="select"
+        toolSettings={defaultToolSettings}
+        annotations={[imgAnnot]}
+        selectedAnnotationId="img-resize"
+        onSelectAnnotation={vi.fn()}
+        onAddAnnotation={vi.fn()}
+        onUpdateAnnotation={onUpdate}
+        onDeleteAnnotation={vi.fn()}
+      />
+    );
+
+    const seHandle = screen.getByLabelText("Resize bottom-right corner");
+
+    // Proportional resize (lock aspect ratio = true): drag SE corner +60px X, +10px Y
+    // Initial height=100, aspect=1.5 -> width=150 -> +60 => w=210, h=140
+    fireEvent.pointerDown(seHandle, { button: 0, clientX: 250, clientY: 392 });
+    fireEvent.pointerMove(window, { clientX: 310, clientY: 402 });
+    fireEvent.pointerUp(window, { clientX: 310, clientY: 402 });
+
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    const proportionalUpdate = onUpdate.mock.calls[0][0] as ImageAnnotation;
+    expect(Math.round(proportionalUpdate.width)).toBe(210);
+    expect(Math.round(proportionalUpdate.height)).toBe(140);
+
+    // Free resize with Shift held: drag SE corner +40px X, -20px Y
+    fireEvent.pointerDown(seHandle, { button: 0, clientX: 250, clientY: 392 });
+    fireEvent.pointerMove(window, { clientX: 290, clientY: 372, shiftKey: true });
+    fireEvent.pointerUp(window, { clientX: 290, clientY: 372, shiftKey: true });
+
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+    const freeUpdate = onUpdate.mock.calls[1][0] as ImageAnnotation;
+    expect(Math.round(freeUpdate.width)).toBe(190);
+    expect(Math.round(freeUpdate.height)).toBe(80);
+  });
 });
 
 describe("TextLayer & TextPropertiesPanel Selection & Quick Action UX", () => {

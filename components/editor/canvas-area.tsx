@@ -19,9 +19,12 @@ import { Dropzone } from "@/components/upload/dropzone";
 import {
   Annotation,
   EditorTool,
+  ExistingImageEdit,
   ExistingTextEdit,
   ExistingTextStyleEdit,
   PDFDocumentMetadata,
+  PDFImageBounds,
+  PDFImageItem,
   PDFPageInfo,
   PDFTextBlock,
   ToolSettings,
@@ -30,13 +33,15 @@ import { ensurePdfWorker } from "@/lib/pdf/load-pdf";
 import { renderPDFPageToCanvas } from "@/lib/pdf/render-pdf";
 import { extractPageText } from "@/lib/pdf/text-extraction";
 import {
-  analyzePageTextCapabilities,
+  analyzePageContent,
   buildSinglePagePreviewPdf,
   hasStyleChanges,
   type EditingCapability,
 } from "@/lib/pdf/editing-engine";
 import { Button } from "@/components/ui/button";
 import { AnnotationLayer } from "@/components/editor/annotation-layer";
+import { ImageLayer } from "@/components/editor/image-layer";
+import { ImagePropertiesPanel } from "@/components/editor/image-properties-panel";
 import { TextLayer } from "@/components/editor/text-layer";
 import { TextPropertiesPanel } from "@/components/editor/text-properties-panel";
 
@@ -64,6 +69,14 @@ export interface EditorCanvasAreaProps {
     styleUpdate: ExistingTextStyleEdit
   ) => void;
   onRevertTextBlock?: (block: PDFTextBlock) => void;
+  selectedImageItem?: PDFImageItem | null;
+  onSelectImageItem?: (image: PDFImageItem | null) => void;
+  imageEdits?: ExistingImageEdit[];
+  onMoveOrResizeImage?: (image: PDFImageItem, nextBounds: PDFImageBounds) => void;
+  onToggleImageAspectLock?: (image: PDFImageItem, locked: boolean) => void;
+  onRequestReplaceImage?: (image: PDFImageItem) => void;
+  onDeleteExistingImage?: (image: PDFImageItem) => void;
+  onRevertExistingImage?: (image: PDFImageItem) => void;
   onAddAnnotation: (annotation: Annotation) => void;
   onUpdateAnnotation: (annotation: Annotation) => void;
   onDeleteAnnotation: (id: string) => void;
@@ -71,6 +84,9 @@ export interface EditorCanvasAreaProps {
   onFileSelect: (file: File) => void;
   imageInputRef?: React.RefObject<HTMLInputElement | null>;
 }
+
+const EMPTY_TEXT_EDITS: ExistingTextEdit[] = [];
+const EMPTY_IMAGE_EDITS: ExistingImageEdit[] = [];
 
 export function EditorCanvasArea({
   document,
@@ -86,12 +102,20 @@ export function EditorCanvasArea({
   onSelectAnnotation,
   selectedTextBlock: controlledSelectedBlock,
   onSelectTextBlock: controlledOnSelectBlock,
-  textEdits = [],
+  textEdits = EMPTY_TEXT_EDITS,
   onEditTextBlock,
   onDeleteTextBlock,
   onMoveTextBlock,
   onStyleTextBlock,
   onRevertTextBlock,
+  selectedImageItem: controlledSelectedImage,
+  onSelectImageItem: controlledOnSelectImage,
+  imageEdits = EMPTY_IMAGE_EDITS,
+  onMoveOrResizeImage,
+  onToggleImageAspectLock,
+  onRequestReplaceImage,
+  onDeleteExistingImage,
+  onRevertExistingImage,
   onAddAnnotation,
   onUpdateAnnotation,
   onDeleteAnnotation,
@@ -112,9 +136,26 @@ export function EditorCanvasArea({
       : internalSelectedBlock;
   const handleSelectBlock = controlledOnSelectBlock || setInternalSelectedBlock;
 
+  const [internalSelectedImage, setInternalSelectedImage] =
+    React.useState<PDFImageItem | null>(null);
+  const selectedImageItem =
+    controlledSelectedImage !== undefined
+      ? controlledSelectedImage
+      : internalSelectedImage;
+  const handleSelectImage = controlledOnSelectImage || setInternalSelectedImage;
+
+  const handleSelectBlockRef = React.useRef(handleSelectBlock);
+  const handleSelectImageRef = React.useRef(handleSelectImage);
+  React.useEffect(() => {
+    handleSelectBlockRef.current = handleSelectBlock;
+    handleSelectImageRef.current = handleSelectImage;
+  });
+  const prevPageIndexRef = React.useRef(selectedPageIndex);
+
   const [openEditTrigger, setOpenEditTrigger] = React.useState(0);
   const [openStyleTrigger, setOpenStyleTrigger] = React.useState(0);
   const [pageTextBlocks, setPageTextBlocks] = React.useState<PDFTextBlock[]>([]);
+  const [pageImages, setPageImages] = React.useState<PDFImageItem[]>([]);
   const [capabilitiesByBlockId, setCapabilitiesByBlockId] = React.useState<
     Record<string, EditingCapability>
   >({});
@@ -135,13 +176,30 @@ export function EditorCanvasArea({
     );
   }, [textEdits, currentPage]);
 
-  // Extract text items & blocks + analyze content-stream editing capabilities for the current page
+  const currentPageImageEdits = React.useMemo(() => {
+    if (!currentPage) return [];
+    return imageEdits.filter((e) => {
+      if (e.pageIndex !== currentPage.pageIndex) return false;
+      if (e.isDeleted || e.replacementDataUrl) return true;
+      const orig = e.originalImage.bounds;
+      const curr = e.currentBounds;
+      return (
+        Math.abs(curr.x - orig.x) > 0.05 ||
+        Math.abs(curr.y - orig.y) > 0.05 ||
+        Math.abs(curr.width - orig.width) > 0.05 ||
+        Math.abs(curr.height - orig.height) > 0.05
+      );
+    });
+  }, [imageEdits, currentPage]);
+
+  // Extract text items/blocks + embedded images + content-stream capabilities for the current page
   React.useEffect(() => {
     let isMounted = true;
-    const fetchTextAndCapabilities = async () => {
+    const fetchPageContent = async () => {
       if (!pdfDocProxy || !currentPage) {
         if (isMounted) {
           setPageTextBlocks([]);
+          setPageImages([]);
           setCapabilitiesByBlockId({});
         }
         return;
@@ -153,44 +211,50 @@ export function EditorCanvasArea({
         if (!isMounted) return;
         setPageTextBlocks(result.blocks);
 
-        if (rawBytes && result.blocks.length > 0) {
-          const caps = await analyzePageTextCapabilities(
+        if (rawBytes && rawBytes.byteLength > 0) {
+          const analysis = await analyzePageContent(
             rawBytes,
             currentPage.pageIndex,
             result.blocks
           );
           if (isMounted) {
-            setCapabilitiesByBlockId(caps);
+            setCapabilitiesByBlockId(analysis.capabilitiesByBlockId);
+            setPageImages(analysis.images);
           }
         } else {
           setCapabilitiesByBlockId({});
+          setPageImages([]);
         }
       } catch (err) {
-        console.warn("Text extraction notice:", err);
+        console.warn("Content extraction notice:", err);
         if (isMounted) {
           setPageTextBlocks([]);
+          setPageImages([]);
           setCapabilitiesByBlockId({});
         }
       }
     };
 
-    fetchTextAndCapabilities();
+    fetchPageContent();
 
     return () => {
       isMounted = false;
     };
   }, [pdfDocProxy, rawBytes, currentPage]);
 
-  // Deselect text block when page index changes
+  // Deselect text/image selections ONLY when selectedPageIndex actually changes
   React.useEffect(() => {
-    setTimeout(() => {
-      handleSelectBlock(null);
-      setOpenEditTrigger(0);
-      setOpenStyleTrigger(0);
-    }, 0);
-  }, [selectedPageIndex, handleSelectBlock]);
+    if (prevPageIndexRef.current === selectedPageIndex) {
+      return;
+    }
+    prevPageIndexRef.current = selectedPageIndex;
+    handleSelectBlockRef.current(null);
+    handleSelectImageRef.current(null);
+    setOpenEditTrigger(0);
+    setOpenStyleTrigger(0);
+  }, [selectedPageIndex]);
 
-  // Render current page (live mutated preview PDF when textEdits exist, otherwise original proxy)
+  // Render current page (live mutated preview PDF when textEdits or imageEdits exist)
   React.useEffect(() => {
     if (!isDocumentLoaded || !pdfDocProxy || !canvasRef.current || !currentPage) {
       return;
@@ -205,13 +269,18 @@ export function EditorCanvasArea({
       try {
         if (!canvasRef.current) return;
 
-        if (currentPageEdits.length > 0 && rawBytes && rawBytes.byteLength > 0) {
+        if (
+          (currentPageEdits.length > 0 || currentPageImageEdits.length > 0) &&
+          rawBytes &&
+          rawBytes.byteLength > 0
+        ) {
           ensurePdfWorker();
           const previewBytes = await buildSinglePagePreviewPdf(
             rawBytes,
             currentPage.pageIndex,
             currentPageEdits,
-            currentPage.rotation
+            currentPage.rotation,
+            currentPageImageEdits
           );
           if (!isMounted || !canvasRef.current) return;
 
@@ -270,7 +339,15 @@ export function EditorCanvasArea({
         previewDocProxy.destroy().catch(() => {});
       }
     };
-  }, [isDocumentLoaded, pdfDocProxy, rawBytes, currentPage, currentPageEdits, zoom]);
+  }, [
+    isDocumentLoaded,
+    pdfDocProxy,
+    rawBytes,
+    currentPage,
+    currentPageEdits,
+    currentPageImageEdits,
+    zoom,
+  ]);
 
   // Keyboard navigation for pages
   React.useEffect(() => {
@@ -374,6 +451,18 @@ export function EditorCanvasArea({
         ) ?? null
       : null;
 
+  const activeImageEdit =
+    selectedImageItem && currentPage
+      ? imageEdits.find(
+          (e) =>
+            e.pageIndex === currentPage.pageIndex &&
+            e.imageId === selectedImageItem.id
+        ) ?? null
+      : null;
+
+  const pendingPageStreamEditCount =
+    currentPageEdits.length + currentPageImageEdits.length;
+
   // Active Document View
   return (
     <main
@@ -440,6 +529,32 @@ export function EditorCanvasArea({
           aria-label={`PDF page ${currentPage.pageNumber}`}
         />
 
+        {/* Existing PDF Embedded Image Detection & Editing Layer */}
+        {currentPage && (
+          <ImageLayer
+            pageIndex={currentPage.pageIndex}
+            rotation={currentPage.rotation}
+            dimensions={currentPage.dimensions}
+            zoom={zoom}
+            activeTool={activeTool}
+            images={pageImages}
+            imageEdits={imageEdits}
+            selectedImageId={selectedImageItem?.id || null}
+            onSelectImage={(img) => {
+              handleSelectImage(img);
+              if (img) {
+                handleSelectBlock(null);
+                onSelectAnnotation(null);
+                setOpenEditTrigger(0);
+                setOpenStyleTrigger(0);
+              }
+            }}
+            onMoveOrResizeImage={onMoveOrResizeImage}
+            onRequestReplaceImage={onRequestReplaceImage}
+            onDeleteImage={onDeleteExistingImage}
+          />
+        )}
+
         {/* Existing PDF Text Detection & Editing Layer (Phase 7.1 & 7.2) */}
         {currentPage && (
           <TextLayer
@@ -455,6 +570,7 @@ export function EditorCanvasArea({
               setOpenEditTrigger(0);
               setOpenStyleTrigger(0);
               if (block) {
+                handleSelectImage(null);
                 onSelectAnnotation(null);
               }
             }}
@@ -464,12 +580,14 @@ export function EditorCanvasArea({
             onDeleteTextBlock={onDeleteTextBlock}
             onRequestEditBlock={(block) => {
               handleSelectBlock(block);
+              handleSelectImage(null);
               onSelectAnnotation(null);
               setOpenStyleTrigger(0);
               setOpenEditTrigger((n) => n + 1);
             }}
             onRequestStyleBlock={(block) => {
               handleSelectBlock(block);
+              handleSelectImage(null);
               onSelectAnnotation(null);
               setOpenEditTrigger(0);
               setOpenStyleTrigger((n) => n + 1);
@@ -492,6 +610,7 @@ export function EditorCanvasArea({
               onSelectAnnotation(id);
               if (id) {
                 handleSelectBlock(null);
+                handleSelectImage(null);
                 setOpenEditTrigger(0);
                 setOpenStyleTrigger(0);
               }
@@ -528,15 +647,32 @@ export function EditorCanvasArea({
         </div>
       )}
 
+      {/* Selected Existing PDF Image Properties Panel */}
+      {selectedImageItem && !activeImageEdit?.isDeleted && (
+        <div className="sticky bottom-4 z-30 mt-4 w-full max-w-2xl px-2">
+          <ImagePropertiesPanel
+            selectedImage={selectedImageItem}
+            onDeselect={() => handleSelectImage(null)}
+            activeEdit={activeImageEdit}
+            onMoveOrResize={onMoveOrResizeImage}
+            onToggleAspectLock={onToggleImageAspectLock}
+            onRequestReplace={onRequestReplaceImage}
+            onDelete={onDeleteExistingImage}
+            onRevert={onRevertExistingImage}
+            className="shadow-2xl max-h-[45vh] overflow-y-auto"
+          />
+        </div>
+      )}
+
       <div className="mt-4 text-[11px] text-neutral-500 flex items-center gap-2">
         <FileText className="w-3.5 h-3.5" />
         <span>
           Page {currentPage.pageNumber} ({Math.round(currentPage.dimensions.width)} ×{" "}
           {Math.round(currentPage.dimensions.height)} pt)
           {currentPage.rotation > 0 && ` • Rotated ${currentPage.rotation}°`}
-          {currentPageEdits.length > 0 &&
-            ` • ${currentPageEdits.length} stream ${
-              currentPageEdits.length === 1 ? "edit" : "edits"
+          {pendingPageStreamEditCount > 0 &&
+            ` • ${pendingPageStreamEditCount} stream ${
+              pendingPageStreamEditCount === 1 ? "edit" : "edits"
             } pending`}
         </span>
       </div>

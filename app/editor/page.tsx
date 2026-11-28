@@ -31,10 +31,13 @@ import {
 import {
   Annotation,
   EditorTool,
+  ExistingImageEdit,
   ExistingTextEdit,
   ExistingTextStyleEdit,
   ImageAnnotation,
   PDFDocumentMetadata,
+  PDFImageBounds,
+  PDFImageItem,
   PDFPageInfo,
   PDFTextBlock,
   ToolSettings,
@@ -44,6 +47,25 @@ interface EditorHistorySnapshot {
   pages: PDFPageInfo[];
   annotations: Annotation[];
   textEdits: ExistingTextEdit[];
+  imageEdits: ExistingImageEdit[];
+}
+
+function toEmbeddableDataUrl(
+  rawDataUrl: string,
+  mimeType: string,
+  imgEl: HTMLImageElement
+): string {
+  const lower = mimeType.toLowerCase();
+  if (lower === "image/png" || lower === "image/jpeg" || lower === "image/jpg") {
+    return rawDataUrl;
+  }
+  const canvas = window.document.createElement("canvas");
+  canvas.width = imgEl.naturalWidth || 100;
+  canvas.height = imgEl.naturalHeight || 100;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return rawDataUrl;
+  ctx.drawImage(imgEl, 0, 0);
+  return canvas.toDataURL("image/png");
 }
 
 export default function EditorPage() {
@@ -61,11 +83,15 @@ export default function EditorPage() {
     React.useState<ToolSettings>(defaultToolSettings);
   const [annotations, setAnnotations] = React.useState<Annotation[]>([]);
   const [textEdits, setTextEdits] = React.useState<ExistingTextEdit[]>([]);
+  const [imageEdits, setImageEdits] = React.useState<ExistingImageEdit[]>([]);
   const [selectedAnnotationId, setSelectedAnnotationId] = React.useState<
     string | null
   >(null);
   const [selectedTextBlock, setSelectedTextBlock] = React.useState<
     PDFTextBlock | null
+  >(null);
+  const [selectedImageItem, setSelectedImageItem] = React.useState<
+    PDFImageItem | null
   >(null);
 
   const [zoom, setZoom] = React.useState<number>(1.0);
@@ -93,6 +119,8 @@ export default function EditorPage() {
 
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const imageInputRef = React.useRef<HTMLInputElement>(null);
+  const replaceImageInputRef = React.useRef<HTMLInputElement>(null);
+  const replacingImageTargetRef = React.useRef<PDFImageItem | null>(null);
   const activeProxyRef = React.useRef<PDFDocumentProxy | null>(null);
 
   // Sync ref with state
@@ -132,15 +160,16 @@ export default function EditorPage() {
       const previous = currentUndo[currentUndo.length - 1];
       setRedoStack((currentRedo) => [
         ...currentRedo,
-        { pages, annotations, textEdits },
+        { pages, annotations, textEdits, imageEdits },
       ]);
       setPages(previous.pages);
       setAnnotations(previous.annotations);
       setTextEdits(previous.textEdits);
+      setImageEdits(previous.imageEdits);
       setHasUnsavedChanges(true);
       return currentUndo.slice(0, currentUndo.length - 1);
     });
-  }, [pages, annotations, textEdits]);
+  }, [pages, annotations, textEdits, imageEdits]);
 
   const handleRedo = React.useCallback(() => {
     setRedoStack((currentRedo) => {
@@ -148,15 +177,16 @@ export default function EditorPage() {
       const next = currentRedo[currentRedo.length - 1];
       setUndoStack((currentUndo) => [
         ...currentUndo,
-        { pages, annotations, textEdits },
+        { pages, annotations, textEdits, imageEdits },
       ]);
       setPages(next.pages);
       setAnnotations(next.annotations);
       setTextEdits(next.textEdits);
+      setImageEdits(next.imageEdits);
       setHasUnsavedChanges(true);
       return currentRedo.slice(0, currentRedo.length - 1);
     });
-  }, [pages, annotations, textEdits]);
+  }, [pages, annotations, textEdits, imageEdits]);
 
   // Keyboard shortcuts for Undo (Ctrl+Z) and Redo (Ctrl+Y / Ctrl+Shift+Z)
   React.useEffect(() => {
@@ -213,8 +243,10 @@ export default function EditorPage() {
     setPages([]);
     setAnnotations([]);
     setTextEdits([]);
+    setImageEdits([]);
     setSelectedAnnotationId(null);
     setSelectedTextBlock(null);
+    setSelectedImageItem(null);
     setUndoStack([]);
     setRedoStack([]);
     setSelectedPageIndex(0);
@@ -243,8 +275,10 @@ export default function EditorPage() {
       setPages(loaded.pages);
       setAnnotations([]);
       setTextEdits([]);
+      setImageEdits([]);
       setSelectedAnnotationId(null);
       setSelectedTextBlock(null);
+      setSelectedImageItem(null);
       setUndoStack([]);
       setRedoStack([]);
       setSelectedPageIndex(0);
@@ -332,12 +366,19 @@ export default function EditorPage() {
     setPendingAction(null);
   };
 
+  const pushHistorySnapshot = () => {
+    setUndoStack((prev) => [
+      ...prev,
+      { pages, annotations, textEdits, imageEdits },
+    ]);
+    setRedoStack([]);
+  };
+
   /**
    * Applies a mutation to pages with full Undo/Redo recording.
    */
   const applyPageMutation = (newPages: PDFPageInfo[]) => {
-    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
-    setRedoStack([]);
+    pushHistorySnapshot();
     setPages(newPages);
     setHasUnsavedChanges(true);
   };
@@ -346,15 +387,13 @@ export default function EditorPage() {
    * Annotation handlers with Undo/Redo tracking
    */
   const handleAddAnnotation = (newAnnot: Annotation) => {
-    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
-    setRedoStack([]);
+    pushHistorySnapshot();
     setAnnotations((prev) => [...prev, newAnnot]);
     setHasUnsavedChanges(true);
   };
 
   const handleUpdateAnnotation = (updated: Annotation) => {
-    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
-    setRedoStack([]);
+    pushHistorySnapshot();
     setAnnotations((prev) =>
       prev.map((a) => (a.id === updated.id ? updated : a))
     );
@@ -362,8 +401,7 @@ export default function EditorPage() {
   };
 
   const handleDeleteAnnotation = (id: string) => {
-    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
-    setRedoStack([]);
+    pushHistorySnapshot();
     setAnnotations((prev) => prev.filter((a) => a.id !== id));
     if (selectedAnnotationId === id) {
       setSelectedAnnotationId(null);
@@ -375,8 +413,7 @@ export default function EditorPage() {
    * Phase 7.2: Existing PDF Content Stream Text Editing Handlers (Undo/Redo tracked)
    */
   const handleEditTextBlock = (block: PDFTextBlock, newText: string) => {
-    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
-    setRedoStack([]);
+    pushHistorySnapshot();
     setTextEdits((prev) => {
       const existing = prev.find(
         (e) => e.pageIndex === block.pageIndex && e.blockId === block.id
@@ -418,8 +455,7 @@ export default function EditorPage() {
     deltaY: number
   ) => {
     if (Math.abs(deltaX) < 1e-3 && Math.abs(deltaY) < 1e-3) return;
-    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
-    setRedoStack([]);
+    pushHistorySnapshot();
     setTextEdits((prev) => {
       const existing = prev.find(
         (e) => e.pageIndex === block.pageIndex && e.blockId === block.id
@@ -468,8 +504,7 @@ export default function EditorPage() {
   };
 
   const handleDeleteTextBlock = (block: PDFTextBlock) => {
-    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
-    setRedoStack([]);
+    pushHistorySnapshot();
     setTextEdits((prev) => {
       const existing = prev.find(
         (e) => e.pageIndex === block.pageIndex && e.blockId === block.id
@@ -511,13 +546,42 @@ export default function EditorPage() {
     });
   };
 
+  const handleSelectAnnotationCb = React.useCallback((id: string | null) => {
+    setSelectedAnnotationId(id);
+    if (id) {
+      setSelectedTextBlock(null);
+      setSelectedImageItem(null);
+    }
+  }, []);
+
+  const handleSelectTextBlockCb = React.useCallback(
+    (block: PDFTextBlock | null) => {
+      setSelectedTextBlock(block);
+      if (block) {
+        setSelectedAnnotationId(null);
+        setSelectedImageItem(null);
+      }
+    },
+    []
+  );
+
+  const handleSelectImageItemCb = React.useCallback(
+    (img: PDFImageItem | null) => {
+      setSelectedImageItem(img);
+      if (img) {
+        setSelectedAnnotationId(null);
+        setSelectedTextBlock(null);
+      }
+    },
+    []
+  );
+
   const handleRevertTextBlock = (block: PDFTextBlock) => {
     const exists = textEdits.some(
       (e) => e.pageIndex === block.pageIndex && e.blockId === block.id
     );
     if (!exists) return;
-    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
-    setRedoStack([]);
+    pushHistorySnapshot();
     setTextEdits((prev) =>
       prev.filter(
         (e) => !(e.pageIndex === block.pageIndex && e.blockId === block.id)
@@ -533,8 +597,7 @@ export default function EditorPage() {
     block: PDFTextBlock,
     styleUpdate: ExistingTextStyleEdit
   ) => {
-    setUndoStack((prev) => [...prev, { pages, annotations, textEdits }]);
-    setRedoStack([]);
+    pushHistorySnapshot();
     setTextEdits((prev) => {
       const existing = prev.find(
         (e) => e.pageIndex === block.pageIndex && e.blockId === block.id
@@ -576,6 +639,193 @@ export default function EditorPage() {
   };
 
   /**
+   * Existing PDF Embedded Image Editing Handlers (Move, Resize, Replace, Delete, Revert)
+   */
+  const upsertImageEdit = (
+    image: PDFImageItem,
+    updater: (existing: ExistingImageEdit | undefined) => ExistingImageEdit
+  ) => {
+    pushHistorySnapshot();
+    setImageEdits((prev) => {
+      const existing = prev.find(
+        (e) => e.pageIndex === image.pageIndex && e.imageId === image.id
+      );
+      const nextEntry = updater(existing);
+      return existing
+        ? prev.map((e) =>
+            e.pageIndex === image.pageIndex && e.imageId === image.id
+              ? nextEntry
+              : e
+          )
+        : [...prev, nextEntry];
+    });
+    setHasUnsavedChanges(true);
+  };
+
+  const handleMoveOrResizeImage = (
+    image: PDFImageItem,
+    nextBounds: PDFImageBounds
+  ) => {
+    upsertImageEdit(image, (existing) =>
+      existing
+        ? {
+            ...existing,
+            currentBounds: { ...nextBounds },
+            isDeleted: false,
+            updatedAt: getAnnotationTimestamp(),
+          }
+        : {
+            id: generateAnnotationId("imgedit"),
+            imageId: image.id,
+            pageIndex: image.pageIndex,
+            originalImage: image,
+            currentBounds: { ...nextBounds },
+            isDeleted: false,
+            lockAspectRatio: true,
+            updatedAt: getAnnotationTimestamp(),
+          }
+    );
+  };
+
+  const handleToggleImageAspectLock = (image: PDFImageItem, locked: boolean) => {
+    upsertImageEdit(image, (existing) =>
+      existing
+        ? {
+            ...existing,
+            lockAspectRatio: locked,
+            updatedAt: getAnnotationTimestamp(),
+          }
+        : {
+            id: generateAnnotationId("imgedit"),
+            imageId: image.id,
+            pageIndex: image.pageIndex,
+            originalImage: image,
+            currentBounds: { ...image.bounds },
+            isDeleted: false,
+            lockAspectRatio: locked,
+            updatedAt: getAnnotationTimestamp(),
+          }
+    );
+  };
+
+  const handleDeleteExistingImage = (image: PDFImageItem) => {
+    upsertImageEdit(image, (existing) =>
+      existing
+        ? {
+            ...existing,
+            isDeleted: true,
+            updatedAt: getAnnotationTimestamp(),
+          }
+        : {
+            id: generateAnnotationId("imgedit"),
+            imageId: image.id,
+            pageIndex: image.pageIndex,
+            originalImage: image,
+            currentBounds: { ...image.bounds },
+            isDeleted: true,
+            updatedAt: getAnnotationTimestamp(),
+          }
+    );
+    if (selectedImageItem?.id === image.id) {
+      setSelectedImageItem(null);
+    }
+    setStatusNotice({
+      type: "info",
+      message: "Embedded image deleted from PDF content stream (Ctrl+Z to undo).",
+    });
+  };
+
+  const handleRevertExistingImage = (image: PDFImageItem) => {
+    const exists = imageEdits.some(
+      (e) => e.pageIndex === image.pageIndex && e.imageId === image.id
+    );
+    if (!exists) return;
+    pushHistorySnapshot();
+    setImageEdits((prev) =>
+      prev.filter(
+        (e) => !(e.pageIndex === image.pageIndex && e.imageId === image.id)
+      )
+    );
+    setHasUnsavedChanges(true);
+  };
+
+  const handleRequestReplaceImage = (image: PDFImageItem) => {
+    replacingImageTargetRef.current = image;
+    replaceImageInputRef.current?.click();
+  };
+
+  const handleReplaceImageFileChange = (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const files = e.target.files;
+    const target = replacingImageTargetRef.current;
+    replacingImageTargetRef.current = null;
+    e.target.value = "";
+    if (!files || files.length === 0 || !target) return;
+
+    const file = files[0];
+    const reader = new FileReader();
+    reader.onload = (loadEvent) => {
+      const rawDataUrl = loadEvent.target?.result as string;
+      if (!rawDataUrl) return;
+
+      const imgEl = new Image();
+      imgEl.onload = () => {
+        const natW = imgEl.naturalWidth || 100;
+        const natH = imgEl.naturalHeight || 100;
+        const embedDataUrl = toEmbeddableDataUrl(rawDataUrl, file.type, imgEl);
+
+        upsertImageEdit(target, (existing) => {
+          const baseBounds = existing ? existing.currentBounds : target.bounds;
+          const lockAspect = existing?.lockAspectRatio ?? true;
+          let nextBounds = { ...baseBounds };
+
+          if (lockAspect && natW > 0 && natH > 0) {
+            const boxW = Math.max(16, baseBounds.width);
+            const boxH = Math.max(16, baseBounds.height);
+            const newAspect = natW / natH;
+            let fittedW = boxW;
+            let fittedH = fittedW / newAspect;
+            if (fittedH > boxH) {
+              fittedH = boxH;
+              fittedW = fittedH * newAspect;
+            }
+            const cx = baseBounds.x + boxW / 2;
+            const cy = baseBounds.y + boxH / 2;
+            nextBounds = {
+              x: cx - fittedW / 2,
+              y: cy - fittedH / 2,
+              width: fittedW,
+              height: fittedH,
+            };
+          }
+
+          return {
+            id: existing?.id ?? generateAnnotationId("imgedit"),
+            imageId: target.id,
+            pageIndex: target.pageIndex,
+            originalImage: target,
+            currentBounds: nextBounds,
+            isDeleted: false,
+            replacementDataUrl: embedDataUrl,
+            replacementNaturalWidth: natW,
+            replacementNaturalHeight: natH,
+            lockAspectRatio: lockAspect,
+            updatedAt: getAnnotationTimestamp(),
+          };
+        });
+
+        setStatusNotice({
+          type: "success",
+          message: `Replaced image "${target.imageKey}" cleanly (preview updated; Ctrl+Z to undo).`,
+        });
+      };
+      imgEl.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  /**
    * Image Overlay upload handler
    */
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -612,6 +862,12 @@ export default function EditorPage() {
         const x = Math.max(20, (pageDims.width - width) / 2);
         const y = Math.max(20, (pageDims.height - height) / 2);
 
+        const embeddableDataUrl = toEmbeddableDataUrl(
+          dataUrl,
+          file.type,
+          img
+        );
+
         const newImageAnnot: ImageAnnotation = {
           id: generateAnnotationId("img"),
           type: "image",
@@ -620,7 +876,7 @@ export default function EditorPage() {
           y,
           width,
           height,
-          imageDataUrl: dataUrl,
+          imageDataUrl: embeddableDataUrl,
           originalWidth: origW,
           originalHeight: origH,
           aspectRatio: aspect,
@@ -688,6 +944,7 @@ export default function EditorPage() {
         pages,
         annotations,
         textEdits,
+        imageEdits,
       });
 
       const baseName = document.name.replace(/\.[^/.]+$/, "");
@@ -696,11 +953,12 @@ export default function EditorPage() {
       downloadPdfBytes(exportedBytes, exportName);
 
       setHasUnsavedChanges(false);
+      const hasContentEdits = textEdits.length > 0 || imageEdits.length > 0;
       setStatusNotice({
         type: "success",
         message: `Successfully exported "${exportName}" (${pages.length} ${
           pages.length === 1 ? "page" : "pages"
-        })${textEdits.length > 0 ? " with content edits" : " with annotations"}.`,
+        })${hasContentEdits ? " with content edits" : " with annotations"}.`,
       });
     } catch (err: unknown) {
       const e = err as { message?: string };
@@ -731,6 +989,15 @@ export default function EditorPage() {
         accept="image/png,image/jpeg,image/webp"
         className="hidden"
         onChange={handleImageFileChange}
+      />
+
+      {/* Hidden file input for Replacing an Existing PDF Image */}
+      <input
+        ref={replaceImageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={handleReplaceImageFileChange}
       />
 
       {/* Editor Top Bar */}
@@ -813,21 +1080,23 @@ export default function EditorPage() {
           toolSettings={toolSettings}
           annotations={annotations}
           selectedAnnotationId={selectedAnnotationId}
-          onSelectAnnotation={(id) => {
-            setSelectedAnnotationId(id);
-            if (id) setSelectedTextBlock(null);
-          }}
+          onSelectAnnotation={handleSelectAnnotationCb}
           selectedTextBlock={selectedTextBlock}
-          onSelectTextBlock={(block) => {
-            setSelectedTextBlock(block);
-            if (block) setSelectedAnnotationId(null);
-          }}
+          onSelectTextBlock={handleSelectTextBlockCb}
           textEdits={textEdits}
           onEditTextBlock={handleEditTextBlock}
           onDeleteTextBlock={handleDeleteTextBlock}
           onMoveTextBlock={handleMoveTextBlock}
           onStyleTextBlock={handleStyleTextBlock}
           onRevertTextBlock={handleRevertTextBlock}
+          selectedImageItem={selectedImageItem}
+          onSelectImageItem={handleSelectImageItemCb}
+          imageEdits={imageEdits}
+          onMoveOrResizeImage={handleMoveOrResizeImage}
+          onToggleImageAspectLock={handleToggleImageAspectLock}
+          onRequestReplaceImage={handleRequestReplaceImage}
+          onDeleteExistingImage={handleDeleteExistingImage}
+          onRevertExistingImage={handleRevertExistingImage}
           onAddAnnotation={handleAddAnnotation}
           onUpdateAnnotation={handleUpdateAnnotation}
           onDeleteAnnotation={handleDeleteAnnotation}

@@ -427,12 +427,14 @@ function decodePdfStreamToLatin1(streamObj: PDFStream): string {
 }
 
 /**
- * Inspects a PDFPageLeaf's inherited /Resources /Font dictionary to build encoding
- * metadata and glyph tables for every font referenced in the page content stream.
+ * Inspects a PDF /Resources dictionary's /Font entries (with optional parent fallback
+ * for nested Form XObjects) to build encoding metadata and glyph tables.
  */
-export function inspectPageFonts(pageLeaf: PDFPageLeaf): Map<string, FontResourceInfo> {
-  const result = new Map<string, FontResourceInfo>();
-  const resources = pageLeaf.Resources();
+export function inspectFontsFromResources(
+  resources: PDFDict | undefined,
+  inheritedFonts?: Map<string, FontResourceInfo>
+): Map<string, FontResourceInfo> {
+  const result = new Map<string, FontResourceInfo>(inheritedFonts ?? []);
   if (!resources) return result;
 
   const fontDict = resources.lookupMaybe(PDFName.of("Font"), PDFDict);
@@ -577,6 +579,14 @@ export function inspectPageFonts(pageLeaf: PDFPageLeaf): Map<string, FontResourc
   }
 
   return result;
+}
+
+/**
+ * Inspects a PDFPageLeaf's inherited /Resources /Font dictionary to build encoding
+ * metadata and glyph tables for every font referenced in the page content stream.
+ */
+export function inspectPageFonts(pageLeaf: PDFPageLeaf): Map<string, FontResourceInfo> {
+  return inspectFontsFromResources(pageLeaf.Resources());
 }
 
 /**

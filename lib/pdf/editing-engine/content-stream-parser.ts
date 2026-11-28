@@ -3,14 +3,19 @@ import {
   PDFDict,
   PDFName,
   PDFPageLeaf,
-  PDFRawStream,
   PDFStream,
-  decodePDFRawStream,
 } from "pdf-lib";
 import {
   computeTextAdvanceWidth,
   decodePdfStringBytes,
+  inspectFontsFromResources,
 } from "./encoding";
+import {
+  decodePdfStreamBytes,
+  getXObjectSubtypesFromResources,
+  readMatrixFromDict,
+  resolveXObjectEntry,
+} from "./form-xobject-utils";
 import {
   ContentStreamOperator,
   ExtractedStreamTextOp,
@@ -83,22 +88,6 @@ export function inverseTransformDelta(
 }
 
 /**
- * Decodes a single PDFStream object into uncompressed Uint8Array bytes.
- */
-function decodeSingleStream(stream: PDFStream): Uint8Array {
-  if (stream instanceof PDFRawStream) {
-    return decodePDFRawStream(stream).decode();
-  }
-  if (
-    "getUnencodedContents" in stream &&
-    typeof (stream as { getUnencodedContents?: () => Uint8Array }).getUnencodedContents === "function"
-  ) {
-    return (stream as { getUnencodedContents: () => Uint8Array }).getUnencodedContents();
-  }
-  return stream.getContents();
-}
-
-/**
  * Extracts and decompresses all content streams from a PDFPageLeaf into a unified byte buffer.
  * Supports single PDFStream or PDFArray of streams (per PDF Spec 7.7.3.3).
  */
@@ -109,7 +98,7 @@ export function extractPageContentStreamBytes(pageLeaf: PDFPageLeaf): Uint8Array
   }
 
   if (contents instanceof PDFStream) {
-    return decodeSingleStream(contents);
+    return decodePdfStreamBytes(contents);
   }
 
   if (contents instanceof PDFArray) {
@@ -119,7 +108,7 @@ export function extractPageContentStreamBytes(pageLeaf: PDFPageLeaf): Uint8Array
     for (let i = 0; i < contents.size(); i++) {
       const resolved = contents.lookup(i);
       if (resolved instanceof PDFStream) {
-        const decoded = decodeSingleStream(resolved);
+        const decoded = decodePdfStreamBytes(resolved);
         if (decoded.length > 0) {
           parts.push(decoded);
           totalLength += decoded.length + 1; // +1 for newline separator
@@ -586,39 +575,45 @@ function cloneSnapshot(snap: TextGraphicsSnapshot): TextGraphicsSnapshot {
   };
 }
 
+export interface ExtractStreamOpsOptions {
+  initialCtm?: Matrix2D;
+  streamKey?: string;
+  streamPath?: string[];
+  formDoOpIndices?: number[];
+  traverseFormXObjects?: boolean;
+  _resources?: PDFDict;
+  _visitedStreams?: Set<PDFStream>;
+  _depth?: number;
+}
+
 /**
  * Walks parsed PDF content stream operators, interpreting graphics/text state
  * to extract every text-showing operator (`Tj`, `TJ`, `'`, `"`) with accurate
- * page-space coordinates, active font, and enclosing BT..ET block bounds.
+ * page-space coordinates, active font, enclosing BT..ET block bounds, and any
+ * nested Form XObject (`Subtype /Form`) text streams.
  */
 export function extractStreamTextOps(
   stream: ParsedContentStream,
   fontMap: Map<string, FontResourceInfo>,
-  pageLeaf?: PDFPageLeaf
+  pageLeaf?: PDFPageLeaf,
+  options: ExtractStreamOpsOptions = {}
 ): StreamExtractionSummary {
   const operators = stream.operators;
   const textOps: ExtractedStreamTextOp[] = [];
   const invokedFormXObjects: string[] = [];
 
-  // Build XObject subtype map to detect Form XObjects invoked via Do
-  const xObjectSubtypes = new Map<string, string>();
-  if (pageLeaf) {
-    const resources = pageLeaf.Resources();
-    const xObjDict = resources?.lookupMaybe(PDFName.of("XObject"), PDFDict);
-    if (xObjDict) {
-      for (const [k, v] of xObjDict.entries()) {
-        const keyName = k.decodeText().replace(/^\//, "");
-        const xObj = xObjDict.context.lookupMaybe(v, PDFStream);
-        if (xObj) {
-          const subtype = xObj.dict
-            .lookupMaybe(PDFName.of("Subtype"), PDFName)
-            ?.decodeText()
-            .replace(/^\//, "");
-          if (subtype) xObjectSubtypes.set(keyName, subtype);
-        }
-      }
-    }
-  }
+  const outerCtm: Matrix2D = options.initialCtm
+    ? ([...options.initialCtm] as Matrix2D)
+    : [1, 0, 0, 1, 0, 0];
+  const streamKey = options.streamKey ?? "";
+  const streamPath = options.streamPath ? [...options.streamPath] : [];
+  const formDoOpIndices = options.formDoOpIndices
+    ? [...options.formDoOpIndices]
+    : [];
+
+  // Resolve XObject subtypes from the active /Resources dictionary
+  const activeResources = options._resources ?? pageLeaf?.Resources();
+  const xObjectSubtypes = getXObjectSubtypesFromResources(activeResources);
 
   const stack: Array<{
     ctm: Matrix2D;
@@ -635,7 +630,7 @@ export function extractStreamTextOps(
   }> = [];
 
   const state: TextGraphicsSnapshot = {
-    ctm: [1, 0, 0, 1, 0, 0],
+    ctm: [...outerCtm] as Matrix2D,
     tm: [1, 0, 0, 1, 0, 0],
     tlm: [1, 0, 0, 1, 0, 0],
     fontKey: null,
@@ -969,6 +964,11 @@ export function extractStreamTextOps(
           dependsOnPrevAdvance: !hadPositionOpSinceLastText,
           precedingPositionOpIndex: lastPositionOpIndex,
           isOnlyTextInBtBlock: true, // updated on ET
+          streamKey,
+          streamPath,
+          formDoOpIndices,
+          outerCtm,
+          resolvedFontInfo: fontInfo,
         };
 
         textOps.push(extractedOp);
@@ -991,8 +991,67 @@ export function extractStreamTextOps(
               ? String(nameTok.value)
               : nameTok.raw.replace(/^\//, "");
           const subtype = xObjectSubtypes.get(xName);
-          if (subtype === "Form" && !invokedFormXObjects.includes(xName)) {
-            invokedFormXObjects.push(xName);
+          if (subtype === "Form") {
+            if (!invokedFormXObjects.includes(xName)) {
+              invokedFormXObjects.push(xName);
+            }
+            const depth = options._depth ?? 0;
+            const shouldTraverse =
+              options.traverseFormXObjects !== false && depth < 8;
+            if (shouldTraverse && activeResources) {
+              const formEntry = resolveXObjectEntry(activeResources, xName);
+              const visited = options._visitedStreams ?? new Set<PDFStream>();
+              if (
+                formEntry &&
+                formEntry.subtype === "Form" &&
+                !visited.has(formEntry.stream)
+              ) {
+                visited.add(formEntry.stream);
+                try {
+                  const formMatrix = readMatrixFromDict(
+                    formEntry.stream.dict,
+                    "Matrix"
+                  );
+                  const childInitialCtm = multiplyMatrices(formMatrix, state.ctm);
+                  const formRes =
+                    formEntry.stream.dict.lookupMaybe(
+                      PDFName.of("Resources"),
+                      PDFDict
+                    ) ?? activeResources;
+                  const childFontMap = inspectFontsFromResources(formRes, fontMap);
+                  const childBytes = decodePdfStreamBytes(formEntry.stream);
+                  const childRaw = bytesToLatin1(childBytes);
+                  const childParsed = parseContentStream(childRaw);
+                  const nextKey = `${streamKey}/${xName}#${op.index}`;
+                  const childSummary = extractStreamTextOps(
+                    childParsed,
+                    childFontMap,
+                    pageLeaf,
+                    {
+                      initialCtm: childInitialCtm,
+                      streamKey: nextKey,
+                      streamPath: [...streamPath, xName],
+                      formDoOpIndices: [...formDoOpIndices, op.index],
+                      traverseFormXObjects: true,
+                      _resources: formRes,
+                      _visitedStreams: visited,
+                      _depth: depth + 1,
+                    }
+                  );
+
+                  for (const nestedOp of childSummary.textOps) {
+                    textOps.push(nestedOp);
+                  }
+                  for (const nestedForm of childSummary.invokedFormXObjects) {
+                    if (!invokedFormXObjects.includes(nestedForm)) {
+                      invokedFormXObjects.push(nestedForm);
+                    }
+                  }
+                } finally {
+                  visited.delete(formEntry.stream);
+                }
+              }
+            }
           }
         }
         break;

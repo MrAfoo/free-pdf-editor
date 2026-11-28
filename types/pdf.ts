@@ -103,6 +103,7 @@ export interface EditorSnapshot {
   pages: PDFPageInfo[];
   annotations: Annotation[];
   textEdits?: ExistingTextEdit[];
+  imageEdits?: ExistingImageEdit[];
 }
 
 export interface EditorState {
@@ -212,6 +213,47 @@ export interface ExistingTextEdit {
   deltaY: number; // Offset in PDF points relative to originalBlock.bounds.y
   isDeleted: boolean;
   style?: ExistingTextStyleEdit;
+  updatedAt: number;
+}
+
+/**
+ * Existing Embedded PDF Image Editing Types
+ */
+export interface PDFImageBounds {
+  x: number; // Bottom-left x in PDF points (CropBox-adjusted)
+  y: number; // Bottom-left y in PDF points (CropBox-adjusted)
+  width: number; // Bounding box width in PDF points
+  height: number; // Bounding box height in PDF points
+}
+
+export interface PDFImageItem {
+  id: string;
+  pageIndex: number;
+  pageNumber: number;
+  imageKey: string;
+  occurrenceIndex: number;
+  isInlineImage: boolean;
+  isImageMask: boolean;
+  naturalWidth: number;
+  naturalHeight: number;
+  aspectRatio: number;
+  bounds: PDFImageBounds;
+  ctm: [number, number, number, number, number, number];
+  streamPath: string[];
+  rotationDegrees?: number;
+}
+
+export interface ExistingImageEdit {
+  id: string;
+  imageId: string;
+  pageIndex: number;
+  originalImage: PDFImageItem;
+  currentBounds: PDFImageBounds;
+  isDeleted: boolean;
+  replacementDataUrl?: string;
+  replacementNaturalWidth?: number;
+  replacementNaturalHeight?: number;
+  lockAspectRatio?: boolean;
   updatedAt: number;
 }
 

@@ -109,6 +109,7 @@ export function locateTextBlockInStream(
 
     for (let end = start + 1; end < streamOps.length && seq.length < 32; end++) {
       const nextOp = streamOps[end];
+      if ((nextOp.streamKey ?? "") !== (firstOp.streamKey ?? "")) break;
       const nextY = nextOp.baselineY - cropBoxOffset.y;
       const nextX = nextOp.baselineX - cropBoxOffset.x;
 
@@ -190,9 +191,13 @@ export function locateTextBlockInStream(
   candidates.sort((a, b) => a.score - b.score);
   const best = candidates[0];
   const primaryOp = best.ops[0];
-  const fontInfo = primaryOp.fontKey
-    ? fontMap.get(primaryOp.fontKey) ?? null
-    : null;
+  const primaryStreamKey = primaryOp.streamKey ?? "";
+  const fontInfo =
+    primaryOp.resolvedFontInfo !== undefined
+      ? primaryOp.resolvedFontInfo
+      : primaryOp.fontKey
+      ? fontMap.get(primaryOp.fontKey) ?? null
+      : null;
 
   const matchedIndices = new Set(best.ops.map((o) => o.operatorIndex));
   const btIndices = new Set(
@@ -200,6 +205,7 @@ export function locateTextBlockInStream(
   );
   const btBlockSharedWithOtherText = streamOps.some(
     (other) =>
+      (other.streamKey ?? "") === primaryStreamKey &&
       btIndices.has(other.btBlockIndex) &&
       !matchedIndices.has(other.operatorIndex)
   );

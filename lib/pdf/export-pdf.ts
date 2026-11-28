@@ -7,6 +7,7 @@ import {
 } from "pdf-lib";
 import {
   Annotation,
+  ExistingImageEdit,
   ExistingTextEdit,
   PDFPageInfo,
   TextAnnotation,
@@ -15,24 +16,34 @@ import {
   HighlightAnnotation,
 } from "@/types/pdf";
 import { hexToRgb } from "@/lib/pdf/annotations";
-import { applyTextEditsToPageAsync } from "@/lib/pdf/editing-engine";
+import {
+  applyImageEditsToPageAsync,
+  applyTextEditsToPageAsync,
+} from "@/lib/pdf/editing-engine";
 
 export interface ExportPdfOptions {
   originalBytes: Uint8Array;
   pages: PDFPageInfo[];
   annotations?: Annotation[];
   textEdits?: ExistingTextEdit[];
+  imageEdits?: ExistingImageEdit[];
 }
 
 /**
- * Generates an updated PDF binary by applying content-stream text edits, page reordering,
- * rotations, deletions, and rendering all user annotations (text overlays, drawings,
- * highlights, images) at the exact PDF coordinates using pdf-lib.
+ * Generates an updated PDF binary by applying content-stream text edits, existing
+ * embedded image edits, page reordering, rotations, deletions, and rendering all
+ * user annotations (text overlays, drawings, highlights, images) using pdf-lib.
  */
 export async function exportModifiedPDF(
   options: ExportPdfOptions
 ): Promise<Uint8Array> {
-  const { originalBytes, pages, annotations = [], textEdits = [] } = options;
+  const {
+    originalBytes,
+    pages,
+    annotations = [],
+    textEdits = [],
+    imageEdits = [],
+  } = options;
 
   if (!originalBytes || originalBytes.byteLength === 0) {
     throw new Error("No source document bytes provided for export.");
@@ -90,6 +101,21 @@ export async function exportModifiedPDF(
       );
       if (!editResult.success && editResult.errors.length > 0) {
         throw new Error(editResult.errors[0]);
+      }
+    }
+
+    // Apply existing embedded PDF image edits (delete, move, resize, replace)
+    const pageImageEdits = imageEdits.filter(
+      (e) => e.pageIndex === pageState.pageIndex
+    );
+    if (pageImageEdits.length > 0) {
+      const imageEditResult = await applyImageEditsToPageAsync(
+        newPdfDoc,
+        copiedPage,
+        pageImageEdits
+      );
+      if (!imageEditResult.success && imageEditResult.errors.length > 0) {
+        throw new Error(imageEditResult.errors[0]);
       }
     }
 

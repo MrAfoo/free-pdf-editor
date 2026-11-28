@@ -207,3 +207,68 @@ export function getAnnotationTimestamp(): number {
 export function generateAnnotationId(prefix: string = "annot"): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
 }
+
+export type ResizeCornerMode = "nw" | "ne" | "sw" | "se";
+
+/**
+ * Computes the resized screen rectangle when dragging one of four corner handles.
+ * Keeps `startRect`'s aspect ratio locked when `lockAspect` is true, anchored at the opposite corner.
+ */
+export function computeResizedScreenRect(
+  mode: ResizeCornerMode,
+  startRect: Rect,
+  dx: number,
+  dy: number,
+  lockAspect: boolean,
+  minPx: number = 12
+): Rect {
+  const startRight = startRect.x + startRect.width;
+  const startBottom = startRect.y + startRect.height;
+  const aspect =
+    startRect.height > 0 ? startRect.width / startRect.height : 1;
+
+  let x = startRect.x;
+  let y = startRect.y;
+  let w = startRect.width;
+  let h = startRect.height;
+
+  if (mode === "se") {
+    w = Math.max(minPx, startRect.width + dx);
+    h = lockAspect
+      ? Math.max(minPx, w / aspect)
+      : Math.max(minPx, startRect.height + dy);
+    if (lockAspect) {
+      w = h * aspect;
+    }
+  } else if (mode === "sw") {
+    w = Math.max(minPx, startRect.width - dx);
+    h = lockAspect
+      ? Math.max(minPx, w / aspect)
+      : Math.max(minPx, startRect.height + dy);
+    if (lockAspect) {
+      w = h * aspect;
+    }
+    x = startRight - w;
+  } else if (mode === "ne") {
+    w = Math.max(minPx, startRect.width + dx);
+    h = lockAspect
+      ? Math.max(minPx, w / aspect)
+      : Math.max(minPx, startRect.height - dy);
+    if (lockAspect) {
+      w = h * aspect;
+    }
+    y = startBottom - h;
+  } else if (mode === "nw") {
+    w = Math.max(minPx, startRect.width - dx);
+    h = lockAspect
+      ? Math.max(minPx, w / aspect)
+      : Math.max(minPx, startRect.height - dy);
+    if (lockAspect) {
+      w = h * aspect;
+    }
+    x = startRight - w;
+    y = startBottom - h;
+  }
+
+  return { x, y, width: w, height: h };
+}
