@@ -27,8 +27,10 @@ import {
   PDFImageItem,
   PDFPageInfo,
   PDFTextBlock,
+  PageRotation,
   ToolSettings,
 } from "@/types/pdf";
+import { isEditableTarget } from "@/lib/pdf/shortcuts";
 import { ensurePdfWorker } from "@/lib/pdf/load-pdf";
 import { renderPDFPageToCanvas } from "@/lib/pdf/render-pdf";
 import { extractPageText } from "@/lib/pdf/text-extraction";
@@ -45,6 +47,63 @@ import { ImagePropertiesPanel } from "@/components/editor/image-properties-panel
 import { TextLayer } from "@/components/editor/text-layer";
 import { TextPropertiesPanel } from "@/components/editor/text-properties-panel";
 
+export type CanvasFitMode = "none" | "width" | "page";
+
+/**
+ * Computes container-aware zoom for Fit Width or Fit Page, respecting page rotation
+ * (90°/270° swaps visual width and height) and canvas horizontal/vertical padding.
+ */
+export function computeFitZoom(
+  mode: Exclude<CanvasFitMode, "none">,
+  containerWidth: number,
+  containerHeight: number,
+  pageWidth: number,
+  pageHeight: number,
+  rotation: PageRotation = 0,
+  paddingPx: number = 64
+): number {
+  const effectiveWidth =
+    rotation === 90 || rotation === 270 ? pageHeight : pageWidth;
+  const effectiveHeight =
+    rotation === 90 || rotation === 270 ? pageWidth : pageHeight;
+
+  if (containerWidth <= 0 || effectiveWidth <= 0 || effectiveHeight <= 0) {
+    return 1;
+  }
+
+  const availW = Math.max(80, containerWidth - paddingPx);
+  const availH = Math.max(80, containerHeight - paddingPx);
+
+  const rawScale =
+    mode === "width"
+      ? availW / effectiveWidth
+      : Math.min(availW / effectiveWidth, availH / effectiveHeight);
+
+  const clamped = Math.max(0.25, Math.min(3.0, rawScale));
+  return Math.round(clamped * 100) / 100;
+}
+
+/**
+ * Validates user input in the "Page [X] of N" jump input.
+ */
+export function validatePageJumpInput(
+  rawValue: string,
+  totalPages: number
+): { valid: boolean; pageIndex?: number; error?: string } {
+  const trimmed = rawValue.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return { valid: false, error: "Enter a valid page number." };
+  }
+  const pageNumber = Number.parseInt(trimmed, 10);
+  if (Number.isNaN(pageNumber) || pageNumber < 1 || pageNumber > totalPages) {
+    return {
+      valid: false,
+      error: `Page must be between 1 and ${totalPages}.`,
+    };
+  }
+  return { valid: true, pageIndex: pageNumber - 1 };
+}
+
 export interface EditorCanvasAreaProps {
   document: PDFDocumentMetadata | null;
   pdfDocProxy: PDFDocumentProxy | null;
@@ -53,6 +112,8 @@ export interface EditorCanvasAreaProps {
   selectedPageIndex: number;
   zoom: number;
   fitToWidth: boolean;
+  fitMode?: CanvasFitMode;
+  onComputedZoomChange?: (zoom: number) => void;
   activeTool: EditorTool;
   toolSettings: ToolSettings;
   annotations: Annotation[];
@@ -95,6 +156,9 @@ export function EditorCanvasArea({
   pages,
   selectedPageIndex,
   zoom,
+  fitToWidth,
+  fitMode,
+  onComputedZoomChange,
   activeTool,
   toolSettings,
   annotations,
@@ -162,6 +226,126 @@ export function EditorCanvasArea({
 
   const isDocumentLoaded = !!document && pages.length > 0 && !!pdfDocProxy;
   const currentPage = pages[selectedPageIndex] || pages[0];
+
+  const effectiveFitMode: CanvasFitMode =
+    fitMode ?? (fitToWidth ? "width" : "none");
+
+  const latestZoomRef = React.useRef(zoom);
+  const onComputedZoomChangeRef = React.useRef(onComputedZoomChange);
+  React.useEffect(() => {
+    latestZoomRef.current = zoom;
+    onComputedZoomChangeRef.current = onComputedZoomChange;
+  });
+
+  // Track Hand tool mouse drag-to-pan (native touch scroll remains enabled via touch-action: pan-x pan-y)
+  const [isPanning, setIsPanning] = React.useState(false);
+
+  // Page jump box draft & validation error
+  const [pageDraftState, setPageDraftState] = React.useState<{
+    pageNumber: number;
+    value: string;
+  } | null>(null);
+  const [pageJumpError, setPageJumpError] = React.useState<string | null>(null);
+
+  const pageJumpValue =
+    currentPage &&
+    pageDraftState &&
+    pageDraftState.pageNumber === currentPage.pageNumber
+      ? pageDraftState.value
+      : String(currentPage?.pageNumber ?? 1);
+
+  // Fit-to-width & Fit-to-page ResizeObserver with debounce + threshold to prevent scrollbar feedback loops
+  React.useEffect(() => {
+    if (
+      !isDocumentLoaded ||
+      !currentPage ||
+      effectiveFitMode === "none" ||
+      !containerRef.current
+    ) {
+      return;
+    }
+
+    const el = containerRef.current;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+
+    const applyMeasuredFit = () => {
+      if (disposed || !containerRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const paddingPx = rect.width < 640 ? 32 : 64;
+      const computed = computeFitZoom(
+        effectiveFitMode,
+        rect.width,
+        rect.height,
+        currentPage.dimensions.width,
+        currentPage.dimensions.height,
+        currentPage.rotation,
+        paddingPx
+      );
+
+      if (Math.abs(computed - latestZoomRef.current) >= 0.01) {
+        onComputedZoomChangeRef.current?.(computed);
+      }
+    };
+
+    applyMeasuredFit();
+
+    if (typeof ResizeObserver === "undefined") {
+      return () => {
+        disposed = true;
+      };
+    }
+
+    const observer = new ResizeObserver(() => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(applyMeasuredFit, 50);
+    });
+    observer.observe(el);
+
+    return () => {
+      disposed = true;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      observer.disconnect();
+    };
+  }, [
+    isDocumentLoaded,
+    currentPage,
+    effectiveFitMode,
+  ]);
+
+  const handlePanPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (activeTool !== "hand" || !containerRef.current) return;
+    // Allow native touch gestures to scroll naturally on touch devices
+    if (e.pointerType === "touch" || e.button !== 0) return;
+
+    const scrollContainer = containerRef.current;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startScrollLeft = scrollContainer.scrollLeft;
+    const startScrollTop = scrollContainer.scrollTop;
+
+    setIsPanning(true);
+
+    const handleWindowMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      scrollContainer.scrollLeft = startScrollLeft - dx;
+      scrollContainer.scrollTop = startScrollTop - dy;
+    };
+
+    const handleWindowUp = () => {
+      setIsPanning(false);
+      window.removeEventListener("pointermove", handleWindowMove);
+      window.removeEventListener("pointerup", handleWindowUp);
+      window.removeEventListener("pointercancel", handleWindowUp);
+    };
+
+    window.addEventListener("pointermove", handleWindowMove);
+    window.addEventListener("pointerup", handleWindowUp);
+    window.addEventListener("pointercancel", handleWindowUp);
+  };
 
   const currentPageEdits = React.useMemo(() => {
     if (!currentPage) return [];
@@ -353,10 +537,7 @@ export function EditorCanvasArea({
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isDocumentLoaded) return;
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
-      ) {
+      if (isEditableTarget(e.target)) {
         return;
       }
 
@@ -463,42 +644,119 @@ export function EditorCanvasArea({
   const pendingPageStreamEditCount =
     currentPageEdits.length + currentPageImageEdits.length;
 
+  const handlePageJumpCommit = () => {
+    const result = validatePageJumpInput(pageJumpValue, pages.length);
+    if (!result.valid || result.pageIndex === undefined) {
+      setPageJumpError(result.error ?? "Invalid page number.");
+      return;
+    }
+    setPageJumpError(null);
+    setPageDraftState(null);
+    if (result.pageIndex !== selectedPageIndex) {
+      onPageChange(result.pageIndex);
+    }
+  };
+
   // Active Document View
   return (
     <main
       id="main-content"
       ref={containerRef}
-      className="flex-1 overflow-auto bg-neutral-200/70 dark:bg-neutral-950 p-4 sm:p-8 flex flex-col items-center relative select-none"
+      onPointerDown={handlePanPointerDown}
+      style={{
+        scrollbarGutter: "stable",
+        touchAction: activeTool === "hand" ? "pan-x pan-y" : undefined,
+      }}
+      className={`flex-1 overflow-auto bg-neutral-200/70 dark:bg-neutral-950 p-4 sm:p-8 flex flex-col items-center relative select-none ${
+        activeTool === "hand"
+          ? isPanning
+            ? "cursor-grabbing"
+            : "cursor-grab"
+          : ""
+      }`}
     >
       {/* Floating Page Navigation Bar */}
-      <div className="sticky top-2 z-20 mb-4 flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md shadow-md border border-neutral-200 dark:border-neutral-800 text-xs">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={selectedPageIndex <= 0}
-          onClick={() => onPageChange(selectedPageIndex - 1)}
-          aria-label="Previous Page"
-          className="h-7 w-7 p-0 rounded-full"
-        >
-          <ChevronLeft className="w-4 h-4" />
-        </Button>
+      <div className="sticky top-2 z-20 mb-4 flex flex-col items-center gap-1">
+        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md shadow-md border border-neutral-200 dark:border-neutral-800 text-xs">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={selectedPageIndex <= 0}
+            onClick={() => {
+              setPageDraftState(null);
+              setPageJumpError(null);
+              onPageChange(selectedPageIndex - 1);
+            }}
+            aria-label="Previous Page"
+            className="h-7 w-7 p-0 rounded-full"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </Button>
 
-        <span className="font-medium text-neutral-700 dark:text-neutral-300 px-2 min-w-[90px] text-center">
-          Page {currentPage.pageNumber} of {pages.length}
-        </span>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handlePageJumpCommit();
+            }}
+            className="flex items-center gap-1.5 font-medium text-neutral-700 dark:text-neutral-300 px-1"
+          >
+            <span>Page</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              aria-label="Jump to page"
+              value={pageJumpValue}
+              onChange={(e) => {
+                setPageDraftState({
+                  pageNumber: currentPage.pageNumber,
+                  value: e.target.value,
+                });
+                if (pageJumpError) setPageJumpError(null);
+              }}
+              onBlur={handlePageJumpCommit}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  setPageDraftState(null);
+                  setPageJumpError(null);
+                  (e.currentTarget as HTMLInputElement).blur();
+                }
+              }}
+              className={`w-11 text-center font-mono text-xs px-1 py-0.5 rounded-md border bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-1 ${
+                pageJumpError
+                  ? "border-red-500 focus:ring-red-500"
+                  : "border-neutral-300 dark:border-neutral-700 focus:ring-blue-500"
+              }`}
+            />
+            <span>of {pages.length}</span>
+          </form>
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={selectedPageIndex >= pages.length - 1}
-          onClick={() => onPageChange(selectedPageIndex + 1)}
-          aria-label="Next Page"
-          className="h-7 w-7 p-0 rounded-full"
-        >
-          <ChevronRight className="w-4 h-4" />
-        </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={selectedPageIndex >= pages.length - 1}
+            onClick={() => {
+              setPageDraftState(null);
+              setPageJumpError(null);
+              onPageChange(selectedPageIndex + 1);
+            }}
+            aria-label="Next Page"
+            className="h-7 w-7 p-0 rounded-full"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </Button>
+        </div>
+
+        {pageJumpError && (
+          <div
+            role="alert"
+            className="px-2.5 py-0.5 rounded-md bg-red-600 text-white text-[11px] font-medium shadow-sm"
+          >
+            {pageJumpError}
+          </div>
+        )}
       </div>
 
       {/* Render Error */}

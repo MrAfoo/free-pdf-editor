@@ -127,5 +127,30 @@ describe("Phase 7.3 — Font Manager & @pdf-lib/fontkit Integration", () => {
     expect(embedded.isStandard14).toBe(false);
     expect(embedded.pdfFont.encodeText("Hello Łódź")).toBeDefined();
   });
+
+  it("rejects WOFF, WOFF2, and invalid magic bytes cleanly in registerCustomFont", () => {
+    // WOFF header ("wOFF")
+    const woffBytes = new Uint8Array([0x77, 0x4f, 0x46, 0x46, 0x00, 0x01, 0x00, 0x00]);
+    expect(() => registerCustomFont("bad-font.woff", woffBytes)).toThrow(
+      /WOFF|woff|\.ttf or \.otf/i
+    );
+
+    // WOFF2 header ("wOF2")
+    const woff2Bytes = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x00, 0x01, 0x00, 0x00]);
+    expect(() => registerCustomFont("bad-font.woff2", woff2Bytes)).toThrow(
+      /WOFF|ttf or \.otf/i
+    );
+
+    // Arbitrary non-SFNT bytes
+    const garbageBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x10, 0x20]);
+    expect(() => registerCustomFont("not-a-font.ttf", garbageBytes)).toThrow(
+      /Unsupported font format|SFNT/i
+    );
+
+    // Too small
+    expect(() => registerCustomFont("empty.ttf", new Uint8Array([0x00, 0x01]))).toThrow(
+      /too small/i
+    );
+  });
 });
 

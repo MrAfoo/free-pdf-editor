@@ -260,7 +260,7 @@ export function TypographyToolbar({
       <input
         ref={fontInputRef}
         type="file"
-        accept=".ttf,.otf,.woff"
+        accept=".ttf,.otf"
         className="hidden"
         aria-label="Upload custom TrueType or OpenType font"
         onChange={handleCustomFontUpload}

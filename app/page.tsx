@@ -83,7 +83,7 @@ export default function HomePage() {
           <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8 text-center">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-blue-200 dark:border-blue-900 bg-blue-50/80 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 text-xs font-medium mb-6">
               <Sparkles className="w-3.5 h-3.5" />
-              <span>Phase 1 UI Shell & Architecture</span>
+              <span>100% Client-Side PDF Editor &amp; Tools</span>
             </div>
 
             <h1 className="text-3xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-neutral-900 dark:text-neutral-50 mb-6 max-w-4xl mx-auto leading-[1.15]">

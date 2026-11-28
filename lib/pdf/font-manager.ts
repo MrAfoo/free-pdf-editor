@@ -151,6 +151,36 @@ export async function loadLiberationSansFont(
   return { bytes, parsed, variant };
 }
 
+function assertValidSfntFontBytes(bytes: Uint8Array, name: string): void {
+  if (bytes.byteLength < 4) {
+    throw new Error(
+      `Invalid font file "${name}": file is too small to be a valid TTF or OTF font.`
+    );
+  }
+
+  const b0 = bytes[0];
+  const b1 = bytes[1];
+  const b2 = bytes[2];
+  const b3 = bytes[3];
+  const tag = String.fromCharCode(b0, b1, b2, b3);
+
+  const isTrueType = b0 === 0x00 && b1 === 0x01 && b2 === 0x00 && b3 === 0x00;
+  const isOpenTypeCff = tag === "OTTO";
+  const isAppleTrueType = tag === "true";
+
+  if (tag === "wOFF" || tag === "wOF2") {
+    throw new Error(
+      `WOFF/WOFF2 web fonts ("${name}") cannot be embedded directly in PDFs. Please upload an unpacked .ttf or .otf font file.`
+    );
+  }
+
+  if (!isTrueType && !isOpenTypeCff && !isAppleTrueType) {
+    throw new Error(
+      `Unsupported font format for "${name}" (invalid SFNT header). Please upload a valid .ttf or .otf file.`
+    );
+  }
+}
+
 /**
  * Registers a user-provided TTF/OTF font in browser memory (never leaves the device).
  */
@@ -160,9 +190,10 @@ export function registerCustomFont(
   customId?: string
 ): RegisteredCustomFont {
   const cleanBytes = new Uint8Array(bytes);
+  assertValidSfntFontBytes(cleanBytes, name);
   const parsedFont = getFontkit().create(cleanBytes);
   const baseLabel =
-    name.replace(/\.(ttf|otf|woff)$/i, "").trim() ||
+    name.replace(/\.(ttf|otf)$/i, "").trim() ||
     parsedFont.fullName ||
     parsedFont.familyName ||
     "Custom Font";

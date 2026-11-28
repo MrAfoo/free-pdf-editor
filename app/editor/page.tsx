@@ -8,7 +8,15 @@ import {
   EditorToolbar,
   defaultToolSettings,
 } from "@/components/editor/toolbar";
-import { EditorCanvasArea } from "@/components/editor/canvas-area";
+import {
+  CanvasFitMode,
+  EditorCanvasArea,
+} from "@/components/editor/canvas-area";
+import { ShortcutsDialog } from "@/components/editor/shortcuts-dialog";
+import {
+  isEditableTarget,
+  resolveEditorShortcut,
+} from "@/lib/pdf/shortcuts";
 import { StatusMessage } from "@/components/ui/status-message";
 import {
   Dialog,
@@ -95,7 +103,9 @@ export default function EditorPage() {
   >(null);
 
   const [zoom, setZoom] = React.useState<number>(1.0);
-  const [fitToWidth, setFitToWidth] = React.useState<boolean>(false);
+  const [fitMode, setFitMode] = React.useState<CanvasFitMode>("none");
+  const fitToWidth = fitMode === "width";
+  const [shortcutsDialogOpen, setShortcutsDialogOpen] = React.useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = React.useState<boolean>(true);
   const [hasUnsavedChanges, setHasUnsavedChanges] =
     React.useState<boolean>(false);
@@ -188,14 +198,35 @@ export default function EditorPage() {
     });
   }, [pages, annotations, textEdits, imageEdits]);
 
-  // Keyboard shortcuts for Undo (Ctrl+Z) and Redo (Ctrl+Y / Ctrl+Shift+Z)
+  const handleZoomIn = React.useCallback(() => {
+    setFitMode("none");
+    setZoom((prev) => Math.min(Number((prev + 0.1).toFixed(2)), 3.0));
+  }, []);
+
+  const handleZoomOut = React.useCallback(() => {
+    setFitMode("none");
+    setZoom((prev) => Math.max(Number((prev - 0.1).toFixed(2)), 0.25));
+  }, []);
+
+  const handleFitToWidth = React.useCallback(() => {
+    setFitMode("width");
+  }, []);
+
+  const handleFitToPage = React.useCallback(() => {
+    setFitMode("page");
+  }, []);
+
+  const handleResetZoom = React.useCallback(() => {
+    setFitMode("none");
+    setZoom(1.0);
+  }, []);
+
+  // Keyboard shortcuts for Undo/Redo, tool switching, zoom, and shortcuts help
   React.useEffect(() => {
+    const isDocOpen = !!document && !!pdfDocProxy;
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore if user is editing in an input or textarea
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
-      ) {
+      if (isEditableTarget(e.target)) {
         return;
       }
 
@@ -211,15 +242,68 @@ export default function EditorPage() {
         } else {
           handleUndo();
         }
-      } else if (isModifier && e.key.toLowerCase() === "y") {
+        return;
+      }
+      if (isModifier && e.key.toLowerCase() === "y") {
         e.preventDefault();
         handleRedo();
+        return;
+      }
+
+      const action = resolveEditorShortcut(e);
+      if (!action) return;
+
+      if (action === "open-shortcuts") {
+        e.preventDefault();
+        setShortcutsDialogOpen(true);
+        return;
+      }
+
+      if (!isDocOpen) return;
+
+      switch (action) {
+        case "tool-select":
+          e.preventDefault();
+          setActiveTool("select");
+          break;
+        case "tool-hand":
+          e.preventDefault();
+          setActiveTool("hand");
+          break;
+        case "tool-text":
+          e.preventDefault();
+          setActiveTool("text");
+          break;
+        case "tool-draw":
+          e.preventDefault();
+          setActiveTool("draw");
+          break;
+        case "zoom-in":
+          e.preventDefault();
+          handleZoomIn();
+          break;
+        case "zoom-out":
+          e.preventDefault();
+          handleZoomOut();
+          break;
+        case "zoom-reset":
+          e.preventDefault();
+          handleResetZoom();
+          break;
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleUndo, handleRedo]);
+  }, [
+    document,
+    pdfDocProxy,
+    handleUndo,
+    handleRedo,
+    handleZoomIn,
+    handleZoomOut,
+    handleResetZoom,
+  ]);
 
   const handleOpenFileClick = () => {
     fileInputRef.current?.click();
@@ -251,7 +335,7 @@ export default function EditorPage() {
     setRedoStack([]);
     setSelectedPageIndex(0);
     setZoom(1.0);
-    setFitToWidth(false);
+    setFitMode("none");
     setHasUnsavedChanges(false);
   };
 
@@ -892,21 +976,6 @@ export default function EditorPage() {
     reader.readAsDataURL(file);
   };
 
-  const handleZoomIn = () => {
-    setFitToWidth(false);
-    setZoom((prev) => Math.min(Number((prev + 0.1).toFixed(1)), 3.0));
-  };
-
-  const handleZoomOut = () => {
-    setFitToWidth(false);
-    setZoom((prev) => Math.max(Number((prev - 0.1).toFixed(1)), 0.5));
-  };
-
-  const handleFitToWidth = () => {
-    setFitToWidth(true);
-    setZoom(1.0);
-  };
-
   const handleRotateCurrentPage = () => {
     if (pages.length === 0 || selectedPageIndex < 0) return;
     applyPageMutation(rotatePage(pages, selectedPageIndex, 90));
@@ -1027,10 +1096,14 @@ export default function EditorPage() {
         }
         onImageUploadClick={() => imageInputRef.current?.click()}
         zoom={zoom}
+        fitMode={fitMode}
         onZoomIn={handleZoomIn}
         onZoomOut={handleZoomOut}
         onFitToWidth={handleFitToWidth}
+        onFitToPage={handleFitToPage}
+        onResetZoom={handleResetZoom}
         onRotateCurrentPage={handleRotateCurrentPage}
+        onOpenShortcuts={() => setShortcutsDialogOpen(true)}
         isDocumentLoaded={!!document && !!pdfDocProxy}
       />
 
@@ -1076,6 +1149,8 @@ export default function EditorPage() {
           selectedPageIndex={selectedPageIndex}
           zoom={zoom}
           fitToWidth={fitToWidth}
+          fitMode={fitMode}
+          onComputedZoomChange={setZoom}
           activeTool={activeTool}
           toolSettings={toolSettings}
           annotations={annotations}
@@ -1132,6 +1207,12 @@ export default function EditorPage() {
           </Button>
         </DialogFooter>
       </Dialog>
+
+      {/* Keyboard Shortcuts Reference Dialog */}
+      <ShortcutsDialog
+        open={shortcutsDialogOpen}
+        onOpenChange={setShortcutsDialogOpen}
+      />
 
       <GlobalDropOverlay
         onFileDrop={handleDropzoneFile}

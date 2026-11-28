@@ -6,10 +6,10 @@
   - **Date:** 2026-11-28
   - **Branch:** none (read-only inspection; checked on `master`)
   - **Notes:** Verified `TextAnnotation` & `ImageAnnotation` capabilities in `annotation-layer.tsx`, `export-pdf.ts`, `toolbar.tsx`, and `types/pdf.ts`. Note: `PDF_EDITOR_PROMPTS.md` was not present in the repo root on disk, so P12/P13 diffs could not be written to that file directly (trimmed P12/P13 text documented below and reported). Note also that P01 changes and `tests/corpus/` already exist uncommitted in the working tree on `master`.
-- [ ] **STEP B — P01: Quick fixes**
-  - **Date:** Pending
+- [x] **STEP B — P01: Quick fixes**
+  - **Date:** 2026-11-28
   - **Branch:** `p01-quick-fixes`
-  - **Notes:** Awaiting user `"continue"`.
+  - **Notes:** Completed all 6 P01 fixes and tests: (1) container `ResizeObserver` Fit Width & Fit Page respecting 90°/270° rotation, `scrollbarGutter: "stable"` + 50ms debounce, validated `Page [input] of N` jump box, and `Fit Width` / `Fit Page` toolbar buttons; (2) `V`/`H`/`T`/`D`/`+`/`=`/`-`/`0`/`?` shortcuts ignoring editable targets and `Ctrl`/`Meta`/`Alt`, plus `ShortcutsDialog`; (3) mouse drag-to-pan for Hand tool with `touchAction: "pan-x pan-y"`; (4) `Tab`/`Shift+Tab` Dialog focus trap + focus restore; (5) updated stale copy in `app/page.tsx` and `toolbar.tsx`; (6) `.ttf,.otf` accept filter and SFNT header check in `registerCustomFont`. Verified with `tsc --noEmit`, `eslint`, and `vitest run` (`28` files, `157` tests).
 - [ ] **STEP C — P02: Test safety net**
   - **Date:** Pending
   - **Branch:** `p02-tests`
