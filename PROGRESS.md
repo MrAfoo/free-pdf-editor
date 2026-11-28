@@ -22,6 +22,10 @@
   - **Date:** 2026-11-28
   - **Branch:** `p04-text-search`
   - **Notes:** Added `lib/pdf/search.ts` (`searchDocumentText` with literal escaping, case/whole-word options, multi-item rects, `textEdits` support, ~10-page cooperative yielding, and `AbortSignal`), floating `SearchBar` (`Ctrl/Cmd+F`, `Enter`/`Shift+Enter`, `Esc`), `SearchHighlightLayer` (yellow/orange highlights across zoom & rotation), and TopBar Search icon.
+- [x] **P05 — Outline / bookmarks sidebar**
+  - **Date:** 2026-11-28
+  - **Branch:** `p05-outline`
+  - **Notes:** Added `lib/pdf/outline.ts` (`extractPdfOutline` using `getOutline`/`getDestination`/`getPageIndex`, depth cap at 12, cycle guard, `http`/`https`/`mailto` external URL sanitization, and `resolveOutlineTargetPageIndex` mapping across reordered/deleted pages), `components/editor/outline-tree.tsx` (collapsible ARIA tree with arrow/Enter/Space keyboard navigation), and `Thumbnails | Bookmarks` tabs in `components/editor/sidebar.tsx` retaining cached thumbnails on switch. Added `tests/unit/p05-outline.test.tsx` (7 tests).
 
 ---
 

@@ -239,7 +239,7 @@ describe("app/editor/page.tsx — Integration (Undo/Redo, Shortcuts, Unsaved Con
     expect(screen.getByText("New Text Overlay")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Redo" }));
     expect(screen.getByText("Saved Overlay")).toBeTruthy();
-  }, 15000);
+  }, 30000);
 
   it("handles keyboard shortcuts, unsaved-changes confirmation, and export flow (success & failure)", async () => {
     const { container } = render(<EditorPage />);

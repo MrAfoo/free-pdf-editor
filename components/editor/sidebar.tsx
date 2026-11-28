@@ -9,6 +9,7 @@ import {
   ArrowUp,
   ArrowDown,
   Layers,
+  Bookmark,
   X,
   FileQuestion,
   Loader2,
@@ -17,6 +18,8 @@ import {
 import { cn } from "@/lib/utils";
 import { PDFPageInfo } from "@/types/pdf";
 import { renderPageThumbnail } from "@/lib/pdf/render-pdf";
+import { extractPdfOutline, PdfOutlineItem } from "@/lib/pdf/outline";
+import { OutlineTree } from "@/components/editor/outline-tree";
 
 export interface EditorSidebarProps {
   isOpen: boolean;
@@ -78,6 +81,11 @@ export function EditorSidebar({
   const hasPages = pages.length > 0;
   const isTargetSelected = hasPages && selectedPageIndex >= 0;
 
+  const [activeTab, setActiveTab] = React.useState<"thumbnails" | "bookmarks">("thumbnails");
+  const [outlineItems, setOutlineItems] = React.useState<PdfOutlineItem[]>([]);
+  const [outlineLoadedForProxy, setOutlineLoadedForProxy] =
+    React.useState<PDFDocumentProxy | null>(null);
+
   // Cache thumbnail URLs by pageNumber and rotation
   const [thumbnails, setThumbnails] = React.useState<Record<string, string>>({});
   const thumbnailsRef = React.useRef(thumbnails);
@@ -96,12 +104,44 @@ export function EditorSidebar({
   const [draggedIndex, setDraggedIndex] = React.useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = React.useState<number | null>(null);
 
-  // Clear thumbnails when document proxy changes
+  // Clear document-scoped caches when document proxy changes
   if (prevDocProxy !== pdfDocProxy) {
     setPrevDocProxy(pdfDocProxy);
     setThumbnails({});
     setVisibleIndices(new Set());
+    setOutlineItems([]);
+    setOutlineLoadedForProxy(null);
   }
+
+  // Extract PDF outline lazily when the Bookmarks tab is opened for the current document
+  React.useEffect(() => {
+    if (!pdfDocProxy || activeTab !== "bookmarks" || outlineLoadedForProxy === pdfDocProxy) {
+      return;
+    }
+
+    let cancelled = false;
+    extractPdfOutline(pdfDocProxy)
+      .then((items) => {
+        if (!cancelled) {
+          setOutlineItems(items);
+          setOutlineLoadedForProxy(pdfDocProxy);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setOutlineItems([]);
+          setOutlineLoadedForProxy(pdfDocProxy);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfDocProxy, activeTab, outlineLoadedForProxy]);
+
+  const isLoadingOutline = Boolean(
+    pdfDocProxy && activeTab === "bookmarks" && outlineLoadedForProxy !== pdfDocProxy
+  );
 
   // Track visible thumbnail cards via IntersectionObserver (rootMargin 200px)
   React.useEffect(() => {
@@ -295,9 +335,17 @@ export function EditorSidebar({
         {/* Sidebar Header */}
         <div className="h-12 border-b border-neutral-200 dark:border-neutral-800 px-4 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
-            <Layers className="w-4 h-4 text-neutral-500" />
+            {activeTab === "bookmarks" ? (
+              <Bookmark className="w-4 h-4 text-neutral-500" />
+            ) : (
+              <Layers className="w-4 h-4 text-neutral-500" />
+            )}
             <h2 className="text-xs font-semibold uppercase tracking-wider text-neutral-700 dark:text-neutral-300">
-              Pages ({pages.length})
+              {activeTab === "bookmarks"
+                ? isLoadingOutline
+                  ? "Bookmarks"
+                  : `Bookmarks (${outlineItems.length})`
+                : `Pages (${pages.length})`}
             </h2>
           </div>
           <button
@@ -310,8 +358,55 @@ export function EditorSidebar({
           </button>
         </div>
 
-        {/* Page Actions Toolbar */}
-        <div className="px-3 py-2 border-b border-neutral-200 dark:border-neutral-800 bg-white/50 dark:bg-neutral-900/50 flex items-center justify-between gap-1">
+        {/* View Switch Tabs (Thumbnails | Bookmarks) */}
+        <div
+          role="tablist"
+          aria-label="Sidebar Views"
+          className="px-3 py-1.5 border-b border-neutral-200 dark:border-neutral-800 bg-neutral-100/70 dark:bg-neutral-900/60 grid grid-cols-2 gap-1 shrink-0"
+        >
+          <button
+            type="button"
+            role="tab"
+            id="sidebar-tab-thumbnails"
+            aria-controls="sidebar-panel-thumbnails"
+            aria-selected={activeTab === "thumbnails"}
+            onClick={() => setActiveTab("thumbnails")}
+            className={cn(
+              "flex items-center justify-center gap-1.5 py-1 px-2 rounded-md text-xs font-medium transition-colors",
+              activeTab === "thumbnails"
+                ? "bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 shadow-2xs"
+                : "text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
+            )}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Thumbnails</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="sidebar-tab-bookmarks"
+            aria-controls="sidebar-panel-bookmarks"
+            aria-selected={activeTab === "bookmarks"}
+            onClick={() => setActiveTab("bookmarks")}
+            className={cn(
+              "flex items-center justify-center gap-1.5 py-1 px-2 rounded-md text-xs font-medium transition-colors",
+              activeTab === "bookmarks"
+                ? "bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 shadow-2xs"
+                : "text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200"
+            )}
+          >
+            <Bookmark className="w-3.5 h-3.5" />
+            <span>Bookmarks</span>
+          </button>
+        </div>
+
+        {/* Page Actions Toolbar (hidden when Bookmarks tab is active) */}
+        <div
+          className={cn(
+            "px-3 py-2 border-b border-neutral-200 dark:border-neutral-800 bg-white/50 dark:bg-neutral-900/50 flex items-center justify-between gap-1",
+            activeTab !== "thumbnails" && "hidden"
+          )}
+        >
           <button
             type="button"
             disabled={!isTargetSelected}
@@ -394,10 +489,17 @@ export function EditorSidebar({
           </button>
         </div>
 
-        {/* Thumbnail List or Empty State */}
+        {/* Thumbnail List or Empty State (kept mounted so cached thumbnails are never discarded) */}
         <div
           ref={scrollContainerRef}
-          className="flex-1 overflow-y-auto p-4 space-y-3"
+          role="tabpanel"
+          id="sidebar-panel-thumbnails"
+          aria-labelledby="sidebar-tab-thumbnails"
+          hidden={activeTab !== "thumbnails"}
+          className={cn(
+            "flex-1 overflow-y-auto p-4 space-y-3",
+            activeTab !== "thumbnails" && "hidden"
+          )}
         >
           {!hasPages ? (
             <div className="h-full flex flex-col items-center justify-center text-center p-4">
@@ -483,6 +585,54 @@ export function EditorSidebar({
             })
           )}
         </div>
+
+        {/* Bookmarks / Outline Tab Panel */}
+        {activeTab === "bookmarks" && (
+          <div
+            role="tabpanel"
+            id="sidebar-panel-bookmarks"
+            aria-labelledby="sidebar-tab-bookmarks"
+            className="flex-1 overflow-y-auto p-3"
+          >
+            {!pdfDocProxy || !hasPages ? (
+              <div className="h-full flex flex-col items-center justify-center text-center p-4">
+                <div className="w-10 h-10 rounded-xl bg-neutral-200/60 dark:bg-neutral-800/80 flex items-center justify-center text-neutral-400 mb-3">
+                  <Bookmark className="w-5 h-5" />
+                </div>
+                <h3 className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
+                  No Pages Loaded
+                </h3>
+                <p className="text-[11px] text-neutral-500 leading-relaxed max-w-[180px]">
+                  Upload a PDF file to view its document outline and bookmarks.
+                </p>
+              </div>
+            ) : isLoadingOutline ? (
+              <div className="h-full flex flex-col items-center justify-center gap-2 text-neutral-400 p-4">
+                <Loader2 className="w-5 h-5 animate-spin" />
+                <span className="text-xs">Loading bookmarks...</span>
+              </div>
+            ) : outlineItems.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-center p-4">
+                <div className="w-10 h-10 rounded-xl bg-neutral-200/60 dark:bg-neutral-800/80 flex items-center justify-center text-neutral-400 mb-3">
+                  <Bookmark className="w-5 h-5" />
+                </div>
+                <h3 className="text-xs font-semibold text-neutral-700 dark:text-neutral-300 mb-1">
+                  No Bookmarks
+                </h3>
+                <p className="text-[11px] text-neutral-500 leading-relaxed max-w-[180px]">
+                  This document does not contain an outline or bookmark tree.
+                </p>
+              </div>
+            ) : (
+              <OutlineTree
+                items={outlineItems}
+                pages={pages}
+                selectedPageIndex={selectedPageIndex}
+                onSelectPage={onSelectPage}
+              />
+            )}
+          </div>
+        )}
       </aside>
     </>
   );
