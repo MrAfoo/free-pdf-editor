@@ -33,7 +33,7 @@
 - [x] **P07 — Export dialog with Save As**
   - **Date:** 2026-11-29
   - **Branch:** `p07-export-dialog`
-  - **Notes:** Added `lib/pdf/save-file.ts` (`sanitizePdfFilename`, `savePdfBytes` using `window.showSaveFilePicker` with `AbortError` silent cancel & `downloadPdfBytes` fallback + `PdfExportOptions` extension point), `components/editor/export-dialog.tsx` (Save As dialog with filename validation & summary), `components/tools/output-filename-input.tsx` wired into `/tools/merge`, `/tools/split`, and `/tools/images-to-pdf`, wired `ExportDialog` into `app/editor/page.tsx`, updated `tests/unit/editor-page.test.tsx`, and added `tests/unit/p07-export-dialog.test.tsx` (5 tests).
+  - **Notes:** Added `lib/pdf/save-file.ts` (`sanitizePdfFilename`, `savePdfBytes` using `window.showSaveFilePicker` with `AbortError` silent cancel & `downloadPdfBytes` fallback + `PdfExportOptions` extension point), `components/editor/export-dialog.tsx` (Save As dialog with filename validation & summary), `components/tools/output-filename-input.tsx` wired into `/tools/merge`, `/tools/split`, and `/tools/images-to-pdf`, wired `ExportDialog` into `app/editor/page.tsx`, updated `tests/unit/editor-page.test.tsx`, and added `tests/unit/p07-export-dialog.test.tsx` (5 tests) + full page mount suite `tests/unit/p07-tools-pages.test.tsx` (3 tests).
 
 ---
 
