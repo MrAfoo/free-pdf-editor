@@ -35,6 +35,7 @@ import { getAndClearPendingPdfFile } from "@/lib/pdf/pending-file";
 import { loadPDFDocument } from "@/lib/pdf/load-pdf";
 import { rotatePage, reorderPages, deletePage } from "@/lib/pdf/page-operations";
 import { savePdfBytes, type PdfExportOptions } from "@/lib/pdf/save-file";
+import { printPdfBytes } from "@/lib/pdf/print-pdf";
 import { runExportModifiedPDF } from "@/lib/pdf/worker-client";
 import {
   generateAnnotationId,
@@ -126,6 +127,10 @@ export default function EditorPage() {
   const [isLoadingDocument, setIsLoadingDocument] =
     React.useState<boolean>(false);
   const [isExporting, setIsExporting] = React.useState<boolean>(false);
+  const [isPrinting, setIsPrinting] = React.useState<boolean>(false);
+  const isExportingRef = React.useRef<boolean>(false);
+  const isPrintingRef = React.useRef<boolean>(false);
+  const handlePrintRef = React.useRef<(() => void) | null>(null);
   const [statusNotice, setStatusNotice] = React.useState<{
     type: "info" | "success" | "warning" | "error";
     message: string;
@@ -355,6 +360,12 @@ export default function EditorPage() {
       if (isModifier && e.key.toLowerCase() === "f" && isDocOpen) {
         e.preventDefault();
         setIsSearchOpen(true);
+        return;
+      }
+
+      if (isModifier && e.key.toLowerCase() === "p" && isDocOpen) {
+        e.preventDefault();
+        handlePrintRef.current?.();
         return;
       }
 
@@ -1160,9 +1171,10 @@ export default function EditorPage() {
     filename: string,
     exportOptions: PdfExportOptions
   ) => {
-    if (!rawBytes || !document || pages.length === 0) return;
+    if (!rawBytes || !document || pages.length === 0 || isExportingRef.current) return;
 
     void exportOptions; // Reserved extension point for P17/P18/P19 export presets
+    isExportingRef.current = true;
     setIsExporting(true);
     setStatusNotice(null);
 
@@ -1198,9 +1210,65 @@ export default function EditorPage() {
         message: e?.message || "Failed to generate exported PDF document.",
       });
     } finally {
+      isExportingRef.current = false;
       setIsExporting(false);
     }
   };
+
+  /**
+   * Prints the current PDF document (exporting edited version when changes exist,
+   * or printing original bytes directly when unmodified). Guards against double triggers.
+   */
+  const handlePrintPDF = async () => {
+    if (
+      !rawBytes ||
+      !document ||
+      pages.length === 0 ||
+      isExportingRef.current ||
+      isPrintingRef.current
+    ) {
+      return;
+    }
+
+    isPrintingRef.current = true;
+    setIsPrinting(true);
+    setStatusNotice(null);
+
+    try {
+      const hasEdits =
+        hasUnsavedChanges ||
+        annotations.length > 0 ||
+        textEdits.length > 0 ||
+        imageEdits.length > 0 ||
+        pages.length !== document.pageCount ||
+        pages.some((p, idx) => p.rotation !== 0 || p.pageIndex !== idx);
+
+      const bytesToPrint = hasEdits
+        ? await runExportModifiedPDF({
+            originalBytes: rawBytes,
+            pages,
+            annotations,
+            textEdits,
+            imageEdits,
+          })
+        : rawBytes;
+
+      await printPdfBytes(bytesToPrint);
+    } catch (err: unknown) {
+      const e = err as { message?: string };
+      setStatusNotice({
+        type: "error",
+        message: e?.message || "Failed to print PDF document.",
+      });
+    } finally {
+      isPrintingRef.current = false;
+      setIsPrinting(false);
+    }
+  };
+
+  React.useEffect(() => {
+    handlePrintRef.current = handlePrintPDF;
+  });
 
   return (
     <div className="flex flex-col h-screen w-screen overflow-hidden bg-white dark:bg-neutral-950">
@@ -1239,6 +1307,8 @@ export default function EditorPage() {
         onCloseDocument={handleCloseDocumentRequest}
         onExportClick={handleExportPDF}
         isExporting={isExporting}
+        onPrintClick={handlePrintPDF}
+        isPrinting={isPrinting}
         canUndo={undoStack.length > 0}
         canRedo={redoStack.length > 0}
         onUndo={handleUndo}

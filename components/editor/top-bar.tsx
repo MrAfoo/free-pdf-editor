@@ -15,6 +15,7 @@ import {
   Redo2,
   Loader2,
   Search,
+  Printer,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -28,6 +29,8 @@ export interface EditorTopBarProps {
   onCloseDocument?: () => void;
   onExportClick?: () => void;
   isExporting?: boolean;
+  onPrintClick?: () => void;
+  isPrinting?: boolean;
   canUndo?: boolean;
   canRedo?: boolean;
   onUndo?: () => void;
@@ -45,6 +48,8 @@ export function EditorTopBar({
   onCloseDocument,
   onExportClick,
   isExporting = false,
+  onPrintClick,
+  isPrinting = false,
   canUndo = false,
   canRedo = false,
   onUndo,
@@ -167,6 +172,29 @@ export function EditorTopBar({
           >
             <XCircle className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Close</span>
+          </Button>
+        )}
+
+        {onPrintClick && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onPrintClick}
+            disabled={!document || isExporting || isPrinting}
+            aria-disabled={!document || isExporting || isPrinting}
+            title={
+              document ? "Print PDF (Ctrl+P)" : "Load a document first to print"
+            }
+            aria-label="Print PDF"
+            className="text-xs h-8 px-2 text-neutral-600 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-neutral-100 disabled:opacity-40"
+          >
+            {isPrinting ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Printer className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden md:inline">Print</span>
           </Button>
         )}
 

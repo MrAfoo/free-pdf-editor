@@ -34,6 +34,10 @@
   - **Date:** 2026-11-29
   - **Branch:** `p07-export-dialog`
   - **Notes:** Added `lib/pdf/save-file.ts` (`sanitizePdfFilename`, `savePdfBytes` using `window.showSaveFilePicker` with `AbortError` silent cancel & `downloadPdfBytes` fallback + `PdfExportOptions` extension point), `components/editor/export-dialog.tsx` (Save As dialog with filename validation & summary), `components/tools/output-filename-input.tsx` wired into `/tools/merge`, `/tools/split`, and `/tools/images-to-pdf`, wired `ExportDialog` into `app/editor/page.tsx`, updated `tests/unit/editor-page.test.tsx`, and added `tests/unit/p07-export-dialog.test.tsx` (5 tests) + full page mount suite `tests/unit/p07-tools-pages.test.tsx` (3 tests).
+- [x] **P08 — Print**
+  - **Date:** 2026-11-29
+  - **Branch:** `p08-print`
+  - **Notes:** Added `lib/pdf/print-pdf.ts` (`printPdfBytes` creating a Blob URL into a hidden iframe, calling `contentWindow.print()` on load, cleaning up DOM + revoking URL on `afterprint`/timeout, with new-tab fallback when iframe printing is unsupported/mobile), added `Print PDF` button in `EditorTopBar`, added `Ctrl/Cmd+P` (`preventDefault` only when a document is open) + double-trigger lock in `app/editor/page.tsx` printing the current edited PDF (`runExportModifiedPDF`) or original `rawBytes`, and added `tests/unit/p08-print.test.tsx` (4 tests).
 
 ---
 
