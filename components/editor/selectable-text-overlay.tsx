@@ -22,6 +22,11 @@ export interface SelectableTextOverlayProps {
   viewportTransform?: number[] | null;
 }
 
+export interface TextMeasureContextLike {
+  font: string;
+  measureText: (text: string) => { width: number };
+}
+
 export interface PositionedSelectableSpan {
   key: string;
   blockId: string;
@@ -30,7 +35,67 @@ export interface PositionedSelectableSpan {
   top: number;
   fontSize: number;
   angleDeg: number;
+  scaleX: number;
   fontFamily: string;
+}
+
+let cachedMeasureContext: TextMeasureContextLike | null | undefined;
+
+function getBrowserMeasureContext(): TextMeasureContextLike | null {
+  if (cachedMeasureContext !== undefined) {
+    return cachedMeasureContext;
+  }
+  if (typeof document === "undefined") {
+    return null;
+  }
+  try {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    cachedMeasureContext = ctx ?? null;
+  } catch {
+    cachedMeasureContext = null;
+  }
+  return cachedMeasureContext;
+}
+
+/**
+ * Computes per-span horizontal CSS scaleX using offscreen canvas measureText so
+ * selectable spans match custom/embedded PDF glyph advance widths accurately.
+ */
+export function computeSpanScaleX(
+  text: string,
+  fontSize: number,
+  fontFamily: string,
+  targetWidthPx: number | undefined,
+  measureCtx?: TextMeasureContextLike | null
+): number {
+  if (!text.trim() || !targetWidthPx || targetWidthPx <= 0 || fontSize <= 0) {
+    return 1;
+  }
+  const ctx = measureCtx === undefined ? getBrowserMeasureContext() : measureCtx;
+  if (!ctx) return 1;
+
+  try {
+    ctx.font = `${fontSize}px ${fontFamily || "sans-serif"}`;
+    const measured = ctx.measureText(text).width;
+    if (!Number.isFinite(measured) || measured <= 0) return 1;
+    const ratio = targetWidthPx / measured;
+    const clamped = Math.max(0.5, Math.min(2.0, ratio));
+    return Math.abs(clamped - 1) < 0.01 ? 1 : Number(clamped.toFixed(4));
+  } catch {
+    return 1;
+  }
+}
+
+export function formatSpanTransform(angleDeg: number, scaleX: number): string | undefined {
+  const parts: string[] = [];
+  if (Math.abs(angleDeg) > 0.01) {
+    parts.push(`rotate(${angleDeg}deg)`);
+  }
+  if (Math.abs(scaleX - 1) >= 0.01) {
+    parts.push(`scaleX(${scaleX})`);
+  }
+  return parts.length > 0 ? parts.join(" ") : undefined;
 }
 
 /**
@@ -111,7 +176,8 @@ export function buildSelectableLines(
   rotation: PageRotation,
   zoom: number,
   textEdits: ExistingTextEdit[] = [],
-  viewportTransform?: number[] | null
+  viewportTransform?: number[] | null,
+  measureCtx?: TextMeasureContextLike | null
 ): Array<{ blockId: string; spans: PositionedSelectableSpan[] }> {
   const vt =
     viewportTransform && viewportTransform.length >= 6
@@ -158,6 +224,18 @@ export function buildSelectableLines(
         block.style.ascent
       );
 
+      const fontFamily = edit?.style?.fontFamily || block.style.fontFamily || "sans-serif";
+      const targetWidthPx = !isEdited
+        ? (block.bounds.width || 0) * (zoom || 1)
+        : undefined;
+      const scaleX = computeSpanScaleX(
+        displayText,
+        pos.fontSize,
+        fontFamily,
+        targetWidthPx,
+        measureCtx
+      );
+
       lines.push({
         blockId: block.id,
         spans: [
@@ -165,7 +243,8 @@ export function buildSelectableLines(
             key: `${block.id}-line`,
             blockId: block.id,
             text: displayText,
-            fontFamily: edit?.style?.fontFamily || block.style.fontFamily || "sans-serif",
+            fontFamily,
+            scaleX,
             ...pos,
           },
         ],
@@ -198,11 +277,22 @@ export function buildSelectableLines(
         item.style.ascent
       );
 
+      const fontFamily = item.style.fontFamily || "sans-serif";
+      const targetWidthPx = (item.width || item.bounds.width || 0) * (zoom || 1);
+      const scaleX = computeSpanScaleX(
+        item.text,
+        pos.fontSize,
+        fontFamily,
+        targetWidthPx,
+        measureCtx
+      );
+
       spans.push({
         key: `${block.id}-${item.id || i}`,
         blockId: block.id,
         text: item.text,
-        fontFamily: item.style.fontFamily || "sans-serif",
+        fontFamily,
+        scaleX,
         ...pos,
       });
     }
@@ -376,10 +466,7 @@ export function SelectableTextOverlay({
                 whiteSpace: "pre",
                 color: "transparent",
                 transformOrigin: "0% 0%",
-                transform:
-                  Math.abs(span.angleDeg) > 0.01
-                    ? `rotate(${span.angleDeg}deg)`
-                    : undefined,
+                transform: formatSpanTransform(span.angleDeg, span.scaleX),
                 userSelect: "text",
                 WebkitUserSelect: "text",
               }}

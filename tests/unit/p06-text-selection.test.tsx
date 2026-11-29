@@ -5,6 +5,8 @@ import {
   SelectableTextOverlay,
   computeViewportTransform,
   buildSelectableLines,
+  computeSpanScaleX,
+  formatSpanTransform,
 } from "@/components/editor/selectable-text-overlay";
 import { TextPropertiesPanel } from "@/components/editor/text-properties-panel";
 import { EditorToolbar } from "@/components/editor/toolbar";
@@ -115,6 +117,30 @@ describe("P06 — SelectableTextOverlay & Clipboard Copy", () => {
     // tx = [0, 18, 18, 0, 300, 150]; ascent = 18 * 0.85 = 15.3
     expect(span.style.left).toBe("315.3px");
     expect(span.style.top).toBe("150px");
+  });
+
+  it("applies horizontal scaleX stretching via measureText alongside rotation", () => {
+    const fakeCtx = {
+      font: "",
+      measureText: vi.fn(() => ({ width: 150 })),
+    };
+
+    const sx = computeSpanScaleX("Hello rotated PDF", 18, "Helvetica", 180, fakeCtx);
+    expect(sx).toBe(1.2); // 120 * 1.5 / 150 = 1.2
+    expect(formatSpanTransform(90, sx)).toBe("rotate(90deg) scaleX(1.2)");
+
+    const lines = buildSelectableLines(
+      [sampleBlock],
+      0,
+      { width: 612, height: 792 },
+      90,
+      1.5,
+      [],
+      null,
+      fakeCtx
+    );
+    expect(lines[0].spans[0].scaleX).toBe(1.2);
+    expect(lines[0].spans[0].angleDeg).toBe(90);
   });
 
   it("respects deleted and edited textEdits when building selectable spans", () => {
