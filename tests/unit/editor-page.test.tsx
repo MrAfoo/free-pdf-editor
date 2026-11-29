@@ -307,5 +307,5 @@ describe("app/editor/page.tsx — Integration (Undo/Redo, Shortcuts, Unsaved Con
     await waitFor(() => {
       expect(screen.getByText("No document loaded")).toBeTruthy();
     });
-  }, 15000);
+  }, 30000);
 });

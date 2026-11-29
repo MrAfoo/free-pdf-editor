@@ -5,6 +5,7 @@ import {
   Files,
   Scissors,
   Image as ImageIcon,
+  FileImage,
   ArrowRight,
   Clock,
   CheckCircle2,
@@ -16,7 +17,7 @@ export interface ToolCardProps {
   id: string;
   name: string;
   description: string;
-  iconName: "editor" | "merge" | "split" | "images-to-pdf";
+  iconName: "editor" | "merge" | "split" | "images-to-pdf" | "pdf-to-images";
   path: string;
   phase: number;
   isAvailable: boolean;
@@ -40,6 +41,8 @@ export function ToolCard({
         return <Scissors className="w-6 h-6 text-amber-600 dark:text-amber-400" />;
       case "images-to-pdf":
         return <ImageIcon className="w-6 h-6 text-emerald-600 dark:text-emerald-400" />;
+      case "pdf-to-images":
+        return <FileImage className="w-6 h-6 text-sky-600 dark:text-sky-400" />;
       default:
         return <FileEdit className="w-6 h-6 text-blue-600 dark:text-blue-400" />;
     }

@@ -16,6 +16,7 @@ export function Header() {
     { href: "/tools/merge", label: "Merge" },
     { href: "/tools/split", label: "Split" },
     { href: "/tools/images-to-pdf", label: "Images to PDF" },
+    { href: "/tools/pdf-to-images", label: "PDF to Images" },
   ];
 
   return (

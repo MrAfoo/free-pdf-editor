@@ -1,4 +1,7 @@
 import { PDFDocument } from "pdf-lib";
+import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import { ensurePdfWorker } from "@/lib/pdf/load-pdf";
 
 export interface MergeInputItem {
   bytes: Uint8Array;
@@ -449,4 +452,358 @@ export async function readImageFileAsBytes(
     bytes: new Uint8Array(arrayBuffer),
     mimeType: mime || "image/png",
   };
+}
+
+export type PagePresetKind = "even" | "odd";
+
+/**
+ * Returns 0-based page indices for 1-based "odd" (1, 3, 5...) or "even" (2, 4, 6...) pages.
+ */
+export function getPresetPageIndices(
+  totalPages: number,
+  preset: PagePresetKind
+): number[] {
+  if (!Number.isInteger(totalPages) || totalPages <= 0) {
+    return [];
+  }
+  const indices: number[] = [];
+  for (let i = 0; i < totalPages; i++) {
+    const oneBased = i + 1;
+    if (preset === "odd" && oneBased % 2 === 1) {
+      indices.push(i);
+    } else if (preset === "even" && oneBased % 2 === 0) {
+      indices.push(i);
+    }
+  }
+  return indices;
+}
+
+export interface SplitPdfChunkResult {
+  name: string;
+  bytes: Uint8Array;
+  pageIndices: number[];
+  pageRange: string;
+}
+
+export interface SplitChunksOptions {
+  baseName?: string;
+  onProgress?: (completed: number, total: number) => void;
+}
+
+/**
+ * Splits a PDF sequentially into chunks of `chunkSize` pages each (with periodic event-loop yields
+ * so large multi-hundred-page documents stay responsive).
+ */
+export async function splitPdfIntoChunks(
+  bytes: Uint8Array,
+  chunkSize: number,
+  options: SplitChunksOptions = {}
+): Promise<SplitPdfChunkResult[]> {
+  if (!bytes || bytes.byteLength === 0) {
+    throw new Error("Source document data is empty.");
+  }
+  if (!Number.isInteger(chunkSize) || chunkSize <= 0) {
+    throw new Error("Chunk size must be a whole number of at least 1 page.");
+  }
+
+  const { baseName = "document", onProgress } = options;
+  const cleanBase =
+    baseName
+      .trim()
+      .replace(/\.pdf$/i, "")
+      .replace(/[<>:"/\\|?*\x00-\x1f]+/g, "-") || "document";
+
+  const srcDoc = await PDFDocument.load(bytes, { ignoreEncryption: false });
+  const totalPages = srcDoc.getPageCount();
+  if (totalPages === 0) {
+    throw new Error("Document contains no pages to split.");
+  }
+
+  const totalChunks = Math.ceil(totalPages / chunkSize);
+  const padLen = Math.max(2, String(totalChunks).length);
+  const results: SplitPdfChunkResult[] = [];
+
+  for (let chunkIdx = 0; chunkIdx < totalChunks; chunkIdx++) {
+    if (chunkIdx > 0 && chunkIdx % 8 === 0) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+
+    const start = chunkIdx * chunkSize;
+    const end = Math.min(totalPages, start + chunkSize);
+    const chunkIndices = Array.from(
+      { length: end - start },
+      (_, offset) => start + offset
+    );
+
+    const subDoc = await PDFDocument.create();
+    const copied = await subDoc.copyPages(srcDoc, chunkIndices);
+    for (const p of copied) {
+      subDoc.addPage(p);
+    }
+
+    const chunkBytes = await subDoc.save();
+    const startPageNum = start + 1;
+    const endPageNum = end;
+    const rangeLabel =
+      startPageNum === endPageNum
+        ? `page-${startPageNum}`
+        : `pages-${startPageNum}-${endPageNum}`;
+    const partTag = String(chunkIdx + 1).padStart(padLen, "0");
+
+    results.push({
+      name: `${cleanBase}-part-${partTag}-${rangeLabel}.pdf`,
+      bytes: chunkBytes,
+      pageIndices: chunkIndices,
+      pageRange:
+        startPageNum === endPageNum
+          ? `${startPageNum}`
+          : `${startPageNum}-${endPageNum}`,
+    });
+
+    onProgress?.(chunkIdx + 1, totalChunks);
+  }
+
+  return results;
+}
+
+export type PdfImageExportFormat = "png" | "jpeg";
+
+export interface ExportPdfToImagesOptions {
+  format?: PdfImageExportFormat;
+  dpi?: number;
+  quality?: number;
+  pageIndices?: number[];
+  baseName?: string;
+  maxCanvasDimension?: number;
+  maxCanvasPixels?: number;
+  onProgress?: (completed: number, total: number) => void;
+}
+
+export interface ExportedPdfImageFile {
+  name: string;
+  bytes: Uint8Array;
+  mimeType: string;
+  width: number;
+  height: number;
+  pageNumber: number;
+}
+
+export interface ExportPdfToImagesResult {
+  files: ExportedPdfImageFile[];
+  warnings: string[];
+}
+
+const DEFAULT_MAX_CANVAS_SIDE = 8192;
+const DEFAULT_MAX_CANVAS_PIXELS = 32_000_000;
+
+function canvasToUint8Array(
+  canvas: HTMLCanvasElement,
+  mimeType: string,
+  quality?: number
+): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    if (typeof canvas.toBlob !== "function") {
+      reject(new Error("Canvas image encoding is not supported in this environment."));
+      return;
+    }
+
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          reject(new Error(`Failed to encode page image as ${mimeType}.`));
+          return;
+        }
+        blob
+          .arrayBuffer()
+          .then((ab) => resolve(new Uint8Array(ab)))
+          .catch(reject);
+      },
+      mimeType,
+      quality
+    );
+  });
+}
+
+/**
+ * Renders selected PDF pages sequentially to PNG or JPEG image buffers at the requested DPI.
+ * Cleans up temporary canvas buffers and pdfjs page resources after every page, and clamps
+ * extreme canvas sizes cleanly with explicit warnings.
+ */
+export async function exportPdfPagesToImages(
+  bytes: Uint8Array,
+  options: ExportPdfToImagesOptions = {}
+): Promise<ExportPdfToImagesResult> {
+  if (!bytes || bytes.byteLength === 0) {
+    throw new Error("Source PDF data is empty.");
+  }
+  if (typeof document === "undefined") {
+    throw new Error("PDF to image conversion requires a browser DOM environment.");
+  }
+
+  const {
+    format = "png",
+    dpi = 150,
+    quality = 0.92,
+    pageIndices,
+    baseName = "page",
+    maxCanvasDimension = DEFAULT_MAX_CANVAS_SIDE,
+    maxCanvasPixels = DEFAULT_MAX_CANVAS_PIXELS,
+    onProgress,
+  } = options;
+
+  if (!Number.isFinite(dpi) || dpi <= 0) {
+    throw new Error("DPI must be a positive number.");
+  }
+
+  const cleanBase =
+    baseName
+      .trim()
+      .replace(/\.pdf$/i, "")
+      .replace(/[<>:"/\\|?*\x00-\x1f]+/g, "-") || "page";
+  const mimeType = format === "jpeg" ? "image/jpeg" : "image/png";
+  const ext = format === "jpeg" ? "jpg" : "png";
+  const normalizedQuality = Math.max(0.1, Math.min(1, quality));
+  const baseScale = dpi / 72;
+
+  ensurePdfWorker();
+  const loadingTask = pdfjsLib.getDocument({
+    data: bytes.slice(),
+    isEvalSupported: false,
+    useSystemFonts: true,
+    stopAtErrors: false,
+  });
+
+  const pdfDocProxy: PDFDocumentProxy = await loadingTask.promise;
+  const warnings: string[] = [];
+  const files: ExportedPdfImageFile[] = [];
+
+  try {
+    const numPages = pdfDocProxy.numPages;
+    if (numPages <= 0) {
+      throw new Error("PDF document has no pages.");
+    }
+
+    const targets =
+      pageIndices && pageIndices.length > 0
+        ? pageIndices
+        : Array.from({ length: numPages }, (_, idx) => idx);
+
+    for (const idx of targets) {
+      if (!Number.isInteger(idx) || idx < 0 || idx >= numPages) {
+        throw new Error(
+          `Page ${idx + 1} is out of bounds (document has ${numPages} ${
+            numPages === 1 ? "page" : "pages"
+          }).`
+        );
+      }
+    }
+
+    const padLen = Math.max(2, String(numPages).length);
+
+    for (let step = 0; step < targets.length; step++) {
+      if (step > 0 && step % 4 === 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      }
+
+      const pageIdx = targets[step];
+      const pageNum = pageIdx + 1;
+      const pageProxy = await pdfDocProxy.getPage(pageNum);
+      const canvas = document.createElement("canvas");
+
+      try {
+        const unscaledViewport = pageProxy.getViewport({
+          scale: 1,
+          rotation: pageProxy.rotate,
+        });
+
+        const desiredW = unscaledViewport.width * baseScale;
+        const desiredH = unscaledViewport.height * baseScale;
+        const desiredPixels = desiredW * desiredH;
+
+        let effectiveScale = baseScale;
+        let wasClamped = false;
+        if (
+          desiredW > maxCanvasDimension ||
+          desiredH > maxCanvasDimension ||
+          desiredPixels > maxCanvasPixels
+        ) {
+          wasClamped = true;
+          const sideFactor = Math.min(
+            maxCanvasDimension / Math.max(1, desiredW),
+            maxCanvasDimension / Math.max(1, desiredH)
+          );
+          const areaFactor = Math.sqrt(
+            maxCanvasPixels / Math.max(1, desiredPixels)
+          );
+          const clampRatio = Math.min(1, sideFactor, areaFactor);
+          effectiveScale = baseScale * clampRatio;
+
+          const clampedDpi = Math.max(1, Math.round(effectiveScale * 72));
+          warnings.push(
+            `Page ${pageNum} exceeded browser canvas size limits at ${dpi} DPI and was scaled down to ~${clampedDpi} DPI.`
+          );
+        }
+
+        const viewport = pageProxy.getViewport({
+          scale: effectiveScale,
+          rotation: pageProxy.rotate,
+        });
+
+        const targetW = Math.max(
+          1,
+          wasClamped ? Math.floor(viewport.width) : Math.round(viewport.width)
+        );
+        const targetH = Math.max(
+          1,
+          wasClamped ? Math.floor(viewport.height) : Math.round(viewport.height)
+        );
+        canvas.width = targetW;
+        canvas.height = targetH;
+
+        const ctx =
+          canvas.getContext("2d", { alpha: format === "png" }) ??
+          canvas.getContext("2d");
+        if (!ctx) {
+          throw new Error(
+            "Unable to obtain 2D canvas context for PDF page image export."
+          );
+        }
+
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, targetW, targetH);
+
+        await pageProxy.render({
+          canvasContext: ctx,
+          viewport,
+          canvas,
+        }).promise;
+
+        const encodedBytes = await canvasToUint8Array(
+          canvas,
+          mimeType,
+          format === "jpeg" ? normalizedQuality : undefined
+        );
+
+        const pageTag = String(pageNum).padStart(padLen, "0");
+        files.push({
+          name: `${cleanBase}-page-${pageTag}.${ext}`,
+          bytes: encodedBytes,
+          mimeType,
+          width: targetW,
+          height: targetH,
+          pageNumber: pageNum,
+        });
+      } finally {
+        canvas.width = 0;
+        canvas.height = 0;
+        pageProxy.cleanup();
+      }
+
+      onProgress?.(step + 1, targets.length);
+    }
+
+    return { files, warnings };
+  } finally {
+    await pdfDocProxy.destroy().catch(() => {});
+  }
 }

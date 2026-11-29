@@ -5,6 +5,7 @@ import {
   StandardFonts,
   type PDFFont,
 } from "pdf-lib";
+import JSZip from "jszip";
 import {
   Annotation,
   ExistingImageEdit,
@@ -291,26 +292,106 @@ export async function exportModifiedPDF(
 }
 
 /**
- * Triggers a browser file download of PDF binary data.
+ * Triggers a browser download for a generated Blob and revokes the temporary object URL.
  */
-export function downloadPdfBytes(bytes: Uint8Array, filename: string): void {
+export function downloadBlob(blob: Blob, filename: string): void {
   if (typeof window === "undefined" || typeof document === "undefined") {
     return;
   }
 
-  const blob = new Blob([bytes as BlobPart], { type: "application/pdf" });
   const objectUrl = URL.createObjectURL(blob);
   const downloadLink = document.createElement("a");
   downloadLink.href = objectUrl;
-  downloadLink.download = filename.toLowerCase().endsWith(".pdf")
-    ? filename
-    : `${filename}.pdf`;
+  downloadLink.download = filename;
   document.body.appendChild(downloadLink);
   downloadLink.click();
   document.body.removeChild(downloadLink);
 
-  // Revoke object URL safely after download initiates
   setTimeout(() => {
     URL.revokeObjectURL(objectUrl);
   }, 1000);
+}
+
+/**
+ * Triggers a browser file download for arbitrary binary bytes and MIME type.
+ */
+export function downloadFileBytes(
+  bytes: Uint8Array,
+  filename: string,
+  mimeType: string
+): void {
+  const blob = new Blob([bytes as BlobPart], { type: mimeType });
+  downloadBlob(blob, filename);
+}
+
+/**
+ * Triggers a browser file download of PDF binary data.
+ */
+export function downloadPdfBytes(bytes: Uint8Array, filename: string): void {
+  const resolvedName = filename.toLowerCase().endsWith(".pdf")
+    ? filename
+    : `${filename}.pdf`;
+  downloadFileBytes(bytes, resolvedName, "application/pdf");
+}
+
+export interface ZipArchiveEntry {
+  name: string;
+  bytes: Uint8Array;
+}
+
+/**
+ * Packages files into a ZIP archive incrementally and clears local buffer references
+ * as entries are absorbed to minimize peak retained memory.
+ */
+export async function buildZipBytes(
+  files: ZipArchiveEntry[],
+  onProgress?: (percent: number) => void
+): Promise<Uint8Array> {
+  if (!files || files.length === 0) {
+    throw new Error("No files provided to bundle into a ZIP archive.");
+  }
+
+  const zip = new JSZip();
+  const working = files.map((entry) => ({ ...entry }));
+
+  for (let i = 0; i < working.length; i++) {
+    const entry = working[i];
+    zip.file(entry.name, entry.bytes);
+    // Release local wrapper reference immediately after JSZip registers the entry
+    working[i] = { name: entry.name, bytes: new Uint8Array(0) };
+  }
+
+  return await zip.generateAsync(
+    {
+      type: "uint8array",
+      compression: "DEFLATE",
+      compressionOptions: { level: 6 },
+    },
+    (metadata) => {
+      onProgress?.(Math.round(metadata.percent));
+    }
+  );
+}
+
+/**
+ * Packages files into a `.zip` archive incrementally, releases intermediate buffers,
+ * and triggers a browser download.
+ */
+export async function downloadFilesAsZip(
+  files: ZipArchiveEntry[],
+  zipName: string,
+  onProgress?: (percent: number) => void
+): Promise<void> {
+  if (!files || files.length === 0) {
+    throw new Error("No files provided to download as ZIP.");
+  }
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return;
+  }
+
+  const resolvedName = zipName.toLowerCase().endsWith(".zip")
+    ? zipName
+    : `${zipName}.zip`;
+  const zipBytes = await buildZipBytes(files, onProgress);
+  downloadFileBytes(zipBytes, resolvedName, "application/zip");
 }

@@ -42,6 +42,10 @@
   - **Date:** 2026-11-29
   - **Branch:** `p09-page-management`
   - **Notes:** Added `uid` & `sourceType` (`"original" | "blank"`) to `PDFPageInfo` and `pageUid` keying (`getPageUid`, `matchesPageKey`) across `annotations`, `textEdits`, `imageEdits`, `AnnotationLayer`, `TextLayer`, `ImageLayer`, `SelectableTextOverlay`, `EditorCanvasArea`, `EditorSidebar`, `search.ts`, `outline.ts`, and `exportModifiedPDF`. Added `insertBlankPage`, `duplicatePage`, and `duplicatePageBundle` in `lib/pdf/page-operations.ts`, isolated `copyPages()` calls for duplicate source pages + `addPage([w, h])` for blank pages in `lib/pdf/export-pdf.ts`, blank-page white canvas/thumbnail guards avoiding out-of-range `getPage`, and Sidebar Insert Blank / Duplicate / multi-select Extract actions wired through Undo/Redo. Added `tests/unit/p09-page-management.test.tsx` (5 tests).
+- [x] **P10 — Split every N pages + PDF to images (introduces `jszip`)**
+  - **Date:** 2026-11-29
+  - **Branch:** `p10-split-and-images`
+  - **Notes:** Installed `jszip` (`package.json` + `package-lock.json`); added `splitPdfIntoChunks`, `getPresetPageIndices` (`odd`/`even`), and `exportPdfPagesToImages` (`png`/`jpeg`, `72/150/300` DPI, per-page canvas & `pageProxy` cleanup, canvas dimension/pixel clamping + warnings) in `lib/pdf/tools.ts`; added `buildZipBytes`, `downloadFilesAsZip`, `downloadFileBytes`, `downloadBlob` in `lib/pdf/export-pdf.ts`; upgraded `/tools/split` with `Custom Ranges | Every N Pages | Individual Pages` modes, `Odd`/`Even` preset buttons, progress bar, and ZIP download; created `/tools/pdf-to-images` route + Home card + Header/Footer navigation links; added `tests/unit/p10-split-and-images.test.tsx` (5 tests).
 
 ---
 

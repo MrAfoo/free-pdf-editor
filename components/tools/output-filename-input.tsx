@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { sanitizePdfFilename } from "@/lib/pdf/save-file";
+import { sanitizeOutputFilename } from "@/lib/pdf/save-file";
 
 export interface OutputFilenameInputProps {
   id?: string;
@@ -9,11 +9,12 @@ export interface OutputFilenameInputProps {
   onChange: (nextValue: string) => void;
   disabled?: boolean;
   placeholder?: string;
+  extension?: string;
 }
 
 /**
- * Shared inline filename input with live PDF filename sanitization & validation
- * reused across standalone tool pages (/tools/merge, /tools/split, /tools/images-to-pdf).
+ * Shared inline filename input with live filename sanitization & validation
+ * reused across standalone tool pages (/tools/merge, /tools/split, /tools/images-to-pdf, /tools/pdf-to-images).
  */
 export function OutputFilenameInput({
   id = "tool-output-filename",
@@ -21,8 +22,12 @@ export function OutputFilenameInput({
   onChange,
   disabled = false,
   placeholder = "output.pdf",
+  extension = ".pdf",
 }: OutputFilenameInputProps) {
-  const sanitized = React.useMemo(() => sanitizePdfFilename(value), [value]);
+  const sanitized = React.useMemo(
+    () => sanitizeOutputFilename(value, extension),
+    [value, extension]
+  );
 
   return (
     <div className="flex flex-col gap-1 w-full sm:w-64">

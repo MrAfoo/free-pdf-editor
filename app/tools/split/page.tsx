@@ -22,8 +22,18 @@ import { Badge } from "@/components/ui/badge";
 import { StatusMessage } from "@/components/ui/status-message";
 import { loadPDFDocument } from "@/lib/pdf/load-pdf";
 import { renderPageThumbnail } from "@/lib/pdf/render-pdf";
-import { splitOrExtractPDF, parsePageRanges } from "@/lib/pdf/tools";
-import { savePdfBytes, sanitizePdfFilename } from "@/lib/pdf/save-file";
+import {
+  splitOrExtractPDF,
+  parsePageRanges,
+  splitPdfIntoChunks,
+  getPresetPageIndices,
+} from "@/lib/pdf/tools";
+import { downloadFilesAsZip } from "@/lib/pdf/export-pdf";
+import {
+  savePdfBytes,
+  sanitizePdfFilename,
+  sanitizeOutputFilename,
+} from "@/lib/pdf/save-file";
 import { OutputFilenameInput } from "@/components/tools/output-filename-input";
 import { formatBytes } from "@/lib/utils";
 import { PDFDocumentMetadata, PDFPageInfo } from "@/types/pdf";
@@ -35,11 +45,18 @@ export default function SplitPdfPage() {
   const [pages, setPages] = React.useState<PDFPageInfo[]>([]);
   const [thumbnails, setThumbnails] = React.useState<Record<number, string>>({});
 
-  // Selection state
+  // Split modes & selection state
+  type SplitMode = "custom" | "chunks" | "individual";
+  const [splitMode, setSplitMode] = React.useState<SplitMode>("custom");
+  const [chunkSizeInput, setChunkSizeInput] = React.useState<string>("2");
   const [selectedIndices, setSelectedIndices] = React.useState<number[]>([]);
   const [rangeInput, setRangeInput] = React.useState<string>("");
   const [rangeError, setRangeError] = React.useState<string | null>(null);
   const [outputFilename, setOutputFilename] = React.useState("extracted-pages.pdf");
+  const [splitProgress, setSplitProgress] = React.useState<{
+    completed: number;
+    total: number;
+  } | null>(null);
 
   const [isLoading, setIsLoading] = React.useState(false);
   const [isExtracting, setIsExtracting] = React.useState(false);
@@ -229,11 +246,47 @@ export default function SplitPdfPage() {
     setRangeError(null);
   };
 
+  const selectPreset = (preset: "odd" | "even") => {
+    if (!documentMeta) return;
+    const presetIndices = getPresetPageIndices(documentMeta.pageCount, preset);
+    setSelectedIndices(presetIndices);
+    setRangeInput(formatIndicesToRange(presetIndices));
+    setRangeError(null);
+  };
+
+  const parsedChunkSize = Number(chunkSizeInput);
+  const isChunkSizeValid =
+    Number.isInteger(parsedChunkSize) && parsedChunkSize >= 1;
+
+  const isMultiFileOutput =
+    documentMeta !== null &&
+    ((splitMode === "individual" && documentMeta.pageCount > 1) ||
+      (splitMode === "chunks" &&
+        isChunkSizeValid &&
+        Math.ceil(documentMeta.pageCount / parsedChunkSize) > 1));
+
+  const targetExtension = isMultiFileOutput ? ".zip" : ".pdf";
+
+  const handleModeChange = (nextMode: SplitMode) => {
+    setSplitMode(nextMode);
+    if (!documentMeta) return;
+    const baseName = documentMeta.name.replace(/\.[^/.]+$/, "");
+    if (nextMode === "custom") {
+      setOutputFilename(`${baseName}-extracted.pdf`);
+    } else if (nextMode === "chunks") {
+      setOutputFilename(`${baseName}-split-chunks.zip`);
+    } else {
+      setOutputFilename(`${baseName}-individual-pages.zip`);
+    }
+  };
+
   /**
-   * Executes page extraction and file download
+   * Executes page extraction or chunked ZIP splitting
    */
   const handleExtract = async () => {
-    if (!rawBytes || !documentMeta || selectedIndices.length === 0) {
+    if (!rawBytes || !documentMeta) return;
+
+    if (splitMode === "custom" && selectedIndices.length === 0) {
       setStatusNotice({
         type: "warning",
         message: "Please select at least one page to extract.",
@@ -241,7 +294,15 @@ export default function SplitPdfPage() {
       return;
     }
 
-    const sanitizedName = sanitizePdfFilename(outputFilename);
+    if (splitMode === "chunks" && !isChunkSizeValid) {
+      setStatusNotice({
+        type: "warning",
+        message: "Chunk size must be a positive whole number (at least 1).",
+      });
+      return;
+    }
+
+    const sanitizedName = sanitizeOutputFilename(outputFilename, targetExtension);
     if (!sanitizedName.valid) {
       setStatusNotice({
         type: "warning",
@@ -252,32 +313,65 @@ export default function SplitPdfPage() {
 
     setIsExtracting(true);
     setStatusNotice(null);
+    setSplitProgress(null);
 
     try {
-      const extractedBytes = await splitOrExtractPDF({
-        bytes: rawBytes,
-        pageIndices: selectedIndices,
-      });
+      const baseName = documentMeta.name.replace(/\.[^/.]+$/, "");
 
-      const saveResult = await savePdfBytes(extractedBytes, sanitizedName.filename);
-      if (saveResult.cancelled) {
-        return;
+      if (splitMode === "custom") {
+        const extractedBytes = await splitOrExtractPDF({
+          bytes: rawBytes,
+          pageIndices: selectedIndices,
+        });
+
+        const saveResult = await savePdfBytes(
+          extractedBytes,
+          sanitizedName.filename
+        );
+        if (saveResult.cancelled) {
+          return;
+        }
+
+        setStatusNotice({
+          type: "success",
+          message: `Successfully extracted ${selectedIndices.length} ${
+            selectedIndices.length === 1 ? "page" : "pages"
+          } into "${saveResult.filename}"!`,
+        });
+      } else {
+        const effectiveChunkSize =
+          splitMode === "individual" ? 1 : parsedChunkSize;
+        const chunks = await splitPdfIntoChunks(rawBytes, effectiveChunkSize, {
+          baseName,
+          onProgress: (completed, total) =>
+            setSplitProgress({ completed, total }),
+        });
+
+        if (chunks.length === 1) {
+          const singleName = sanitizePdfFilename(sanitizedName.filename).filename;
+          const saveResult = await savePdfBytes(chunks[0].bytes, singleName);
+          if (saveResult.cancelled) return;
+          setStatusNotice({
+            type: "success",
+            message: `Saved single split PDF "${saveResult.filename}".`,
+          });
+        } else {
+          await downloadFilesAsZip(chunks, sanitizedName.filename);
+          setStatusNotice({
+            type: "success",
+            message: `Created ${chunks.length} split PDF files bundled into "${sanitizedName.filename}"!`,
+          });
+        }
       }
-
-      setStatusNotice({
-        type: "success",
-        message: `Successfully extracted ${selectedIndices.length} ${
-          selectedIndices.length === 1 ? "page" : "pages"
-        } into "${saveResult.filename}"!`,
-      });
     } catch (err: unknown) {
       const e = err as { message?: string };
       setStatusNotice({
         type: "error",
-        message: e?.message || "Failed to extract selected pages.",
+        message: e?.message || "Failed to split PDF document.",
       });
     } finally {
       setIsExtracting(false);
+      setSplitProgress(null);
     }
   };
 
@@ -441,73 +535,184 @@ export default function SplitPdfPage() {
               </div>
             </div>
 
-            {/* Selection Controls & Range Input */}
+            {/* Split Mode Selector & Controls */}
             <div className="p-4 bg-white dark:bg-neutral-900 rounded-xl border border-neutral-200 dark:border-neutral-800 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-                    Selected Pages ({selectedIndices.length} of {documentMeta.pageCount})
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <Button
+              <div
+                role="tablist"
+                aria-label="Split Mode"
+                className="grid grid-cols-3 gap-1.5 p-1 rounded-lg bg-neutral-100 dark:bg-neutral-800/80"
+              >
+                {(
+                  [
+                    { id: "custom", label: "Custom Ranges" },
+                    { id: "chunks", label: "Every N Pages" },
+                    { id: "individual", label: "Individual Pages" },
+                  ] as const
+                ).map((modeTab) => (
+                  <button
+                    key={modeTab.id}
                     type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={selectAll}
-                    className="text-xs h-7 px-2.5"
+                    role="tab"
+                    aria-selected={splitMode === modeTab.id}
+                    onClick={() => handleModeChange(modeTab.id)}
+                    className={`py-1.5 px-2.5 rounded-md text-xs font-medium transition-colors ${
+                      splitMode === modeTab.id
+                        ? "bg-white dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 shadow-2xs"
+                        : "text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-neutral-200"
+                    }`}
                   >
-                    Select All
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={clearSelection}
-                    className="text-xs h-7 px-2.5"
-                  >
-                    Clear
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={invertSelection}
-                    className="text-xs h-7 px-2.5"
-                  >
-                    Invert
-                  </Button>
-                </div>
+                    {modeTab.label}
+                  </button>
+                ))}
               </div>
 
-              {/* Range Input Field */}
-              <div>
-                <label
-                  htmlFor="page-range-input"
-                  className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1"
-                >
-                  Or enter custom page range:
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    id="page-range-input"
-                    type="text"
-                    value={rangeInput}
-                    onChange={(e) => handleRangeInputChange(e.target.value)}
-                    placeholder="e.g. 1-3, 5, 8-10"
-                    className="flex-1 text-xs px-3 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono"
-                  />
+              {splitMode === "custom" ? (
+                <>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                        Selected Pages ({selectedIndices.length} of {documentMeta.pageCount})
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={selectAll}
+                        className="text-xs h-7 px-2.5"
+                      >
+                        Select All
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => selectPreset("odd")}
+                        className="text-xs h-7 px-2.5"
+                      >
+                        Odd
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => selectPreset("even")}
+                        className="text-xs h-7 px-2.5"
+                      >
+                        Even
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={clearSelection}
+                        className="text-xs h-7 px-2.5"
+                      >
+                        Clear
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={invertSelection}
+                        className="text-xs h-7 px-2.5"
+                      >
+                        Invert
+                      </Button>
+                    </div>
+                  </div>
+
+                  {/* Range Input Field */}
+                  <div>
+                    <label
+                      htmlFor="page-range-input"
+                      className="block text-xs font-medium text-neutral-700 dark:text-neutral-300 mb-1"
+                    >
+                      Or enter custom page range:
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        id="page-range-input"
+                        type="text"
+                        value={rangeInput}
+                        onChange={(e) => handleRangeInputChange(e.target.value)}
+                        placeholder="e.g. 1-3, 5, 8-10"
+                        className="flex-1 text-xs px-3 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono"
+                      />
+                    </div>
+                    {rangeError && (
+                      <p className="text-[11px] text-red-600 mt-1 font-medium">
+                        {rangeError}
+                      </p>
+                    )}
+                  </div>
+                </>
+              ) : splitMode === "chunks" ? (
+                <div className="space-y-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                    <label
+                      htmlFor="chunk-size-input"
+                      className="text-xs font-medium text-neutral-700 dark:text-neutral-300 shrink-0"
+                    >
+                      Pages per PDF chunk:
+                    </label>
+                    <input
+                      id="chunk-size-input"
+                      type="number"
+                      min={1}
+                      max={Math.max(1, documentMeta.pageCount)}
+                      value={chunkSizeInput}
+                      onChange={(e) => setChunkSizeInput(e.target.value)}
+                      className="w-28 text-xs px-3 py-1.5 rounded-lg border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 font-mono focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    />
+                    <span className="text-xs text-neutral-500">
+                      {isChunkSizeValid
+                        ? `Produces ${Math.ceil(documentMeta.pageCount / parsedChunkSize)} PDF ${
+                            Math.ceil(documentMeta.pageCount / parsedChunkSize) === 1
+                              ? "file"
+                              : "files (.zip)"
+                          }`
+                        : "Enter a whole number ≥ 1"}
+                    </span>
+                  </div>
                 </div>
-                {rangeError && (
-                  <p className="text-[11px] text-red-600 mt-1 font-medium">
-                    {rangeError}
-                  </p>
-                )}
-              </div>
+              ) : (
+                <p className="text-xs text-neutral-600 dark:text-neutral-400">
+                  Splits all {documentMeta.pageCount} pages into{" "}
+                  <span className="font-semibold text-neutral-900 dark:text-neutral-100">
+                    {documentMeta.pageCount} individual 1-page PDF files
+                  </span>{" "}
+                  {documentMeta.pageCount > 1 ? "bundled as a .zip archive." : "."}
+                </p>
+              )}
             </div>
 
-            {/* Page Thumbnail Grid */}
+            {/* Progress Bar for Multi-Part Splitting */}
+            {splitProgress && (
+              <div className="p-3 rounded-xl bg-amber-50/60 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 space-y-1.5">
+                <div className="flex items-center justify-between text-xs font-medium text-amber-900 dark:text-amber-200">
+                  <span>Splitting PDF chunks locally...</span>
+                  <span className="font-mono">
+                    {splitProgress.completed} / {splitProgress.total}
+                  </span>
+                </div>
+                <div className="w-full h-2 rounded-full bg-amber-200/70 dark:bg-amber-900/50 overflow-hidden">
+                  <div
+                    className="h-full bg-amber-600 transition-all duration-150"
+                    style={{
+                      width: `${Math.round(
+                        (splitProgress.completed / Math.max(1, splitProgress.total)) * 100
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Page Thumbnail Grid (Custom Ranges mode) */}
+            {splitMode === "custom" && (
             <div className="space-y-2">
               <p className="text-xs text-neutral-500">
                 Click pages below to select or deselect:
@@ -572,6 +777,7 @@ export default function SplitPdfPage() {
                 })}
               </div>
             </div>
+            )}
 
             {/* Bottom Extraction Bar */}
             <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-neutral-200 dark:border-neutral-800">
@@ -581,7 +787,8 @@ export default function SplitPdfPage() {
                   value={outputFilename}
                   onChange={setOutputFilename}
                   disabled={isExtracting}
-                  placeholder="extracted-pages.pdf"
+                  extension={targetExtension}
+                  placeholder={`extracted-pages${targetExtension}`}
                 />
                 <div className="flex items-center gap-2 text-xs text-neutral-500">
                   <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -594,9 +801,10 @@ export default function SplitPdfPage() {
                 variant="primary"
                 size="lg"
                 disabled={
-                  selectedIndices.length === 0 ||
+                  (splitMode === "custom" && selectedIndices.length === 0) ||
+                  (splitMode === "chunks" && !isChunkSizeValid) ||
                   isExtracting ||
-                  !sanitizePdfFilename(outputFilename).valid
+                  !sanitizeOutputFilename(outputFilename, targetExtension).valid
                 }
                 onClick={handleExtract}
                 className="w-full sm:w-auto text-sm px-6 gap-2"
@@ -604,14 +812,23 @@ export default function SplitPdfPage() {
                 {isExtracting ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Extracting pages...</span>
+                    <span>
+                      {splitMode === "custom"
+                        ? "Extracting pages..."
+                        : "Splitting PDF..."}
+                    </span>
                   </>
                 ) : (
                   <>
                     <Download className="w-4 h-4" />
                     <span>
-                      Extract {selectedIndices.length}{" "}
-                      {selectedIndices.length === 1 ? "Page" : "Pages"}
+                      {splitMode === "custom"
+                        ? `Extract ${selectedIndices.length} ${
+                            selectedIndices.length === 1 ? "Page" : "Pages"
+                          }`
+                        : isMultiFileOutput
+                        ? "Split & Download ZIP"
+                        : "Split PDF"}
                     </span>
                   </>
                 )}

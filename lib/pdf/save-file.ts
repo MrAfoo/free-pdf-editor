@@ -44,10 +44,19 @@ const FORBIDDEN_FILENAME_CHARS = /[<>:"/\\|?*\x00-\x1f]+/g;
 
 /**
  * Sanitizes a user-provided filename by stripping OS-forbidden characters,
- * ensuring a non-empty base name, and auto-appending `.pdf`.
+ * ensuring a non-empty base name, and auto-appending the desired extension.
  */
-export function sanitizePdfFilename(rawName: string): SanitizedFilenameResult {
-  const withoutExtension = rawName.trim().replace(/\.pdf$/i, "");
+export function sanitizeOutputFilename(
+  rawName: string,
+  extension: string = ".pdf"
+): SanitizedFilenameResult {
+  const normalizedExt = extension.startsWith(".")
+    ? extension.toLowerCase()
+    : `.${extension.toLowerCase()}`;
+  const escapedExt = normalizedExt.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const withoutExtension = rawName
+    .trim()
+    .replace(new RegExp(`${escapedExt}$`, "i"), "");
   const cleanedStem = withoutExtension
     .replace(FORBIDDEN_FILENAME_CHARS, "-")
     .replace(/\s+/g, " ")
@@ -64,8 +73,16 @@ export function sanitizePdfFilename(rawName: string): SanitizedFilenameResult {
 
   return {
     valid: true,
-    filename: `${cleanedStem}.pdf`,
+    filename: `${cleanedStem}${normalizedExt}`,
   };
+}
+
+/**
+ * Sanitizes a user-provided PDF filename by stripping OS-forbidden characters,
+ * ensuring a non-empty base name, and auto-appending `.pdf`.
+ */
+export function sanitizePdfFilename(rawName: string): SanitizedFilenameResult {
+  return sanitizeOutputFilename(rawName, ".pdf");
 }
 
 export function isSaveAbortError(err: unknown): boolean {
