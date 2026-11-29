@@ -1,5 +1,5 @@
 const IFRAME_LOAD_TIMEOUT_MS = 15_000;
-const POST_PRINT_CLEANUP_DELAY_MS = 1_500;
+const POST_PRINT_CLEANUP_DELAY_MS = 60_000;
 const NEW_TAB_REVOKE_DELAY_MS = 60_000;
 
 function isIframePrintUnsupportedEnv(): boolean {
