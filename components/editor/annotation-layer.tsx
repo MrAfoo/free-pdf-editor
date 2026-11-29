@@ -7,6 +7,7 @@ import {
   EditorTool,
   PageDimensions,
   PageRotation,
+  PageSourceType,
   Point,
   TextAnnotation,
   ImageAnnotation,
@@ -14,6 +15,7 @@ import {
   HighlightAnnotation,
   ToolSettings,
 } from "@/types/pdf";
+import { matchesPageKey } from "@/lib/pdf/page-operations";
 import {
   screenToPdfCoordinates,
   pdfToScreenCoordinates,
@@ -71,6 +73,8 @@ const RESIZE_CORNERS: {
 ];
 
 export interface AnnotationLayerProps {
+  pageUid?: string;
+  pageSourceType?: PageSourceType;
   pageIndex: number;
   rotation: PageRotation;
   dimensions: PageDimensions;
@@ -88,6 +92,8 @@ export interface AnnotationLayerProps {
 }
 
 export function AnnotationLayer({
+  pageUid,
+  pageSourceType,
   pageIndex,
   rotation,
   dimensions,
@@ -137,10 +143,13 @@ export function AnnotationLayer({
     [dimensions.width, dimensions.height, rotation, zoom]
   );
 
-  // Filter annotations for current page
+  // Filter annotations for current page instance (keyed by uid when present)
   const pageAnnotations = React.useMemo(
-    () => annotations.filter((a) => a.pageIndex === pageIndex),
-    [annotations, pageIndex]
+    () =>
+      annotations.filter((a) =>
+        matchesPageKey(a, { uid: pageUid, pageIndex, sourceType: pageSourceType })
+      ),
+    [annotations, pageUid, pageIndex, pageSourceType]
   );
 
   // Delete key listener for selected annotation
@@ -227,6 +236,7 @@ export function AnnotationLayer({
       const newText: TextAnnotation = {
         id: generateAnnotationId("text"),
         type: "text",
+        pageUid,
         pageIndex,
         x: pdfPt.x,
         y: pdfPt.y - initialHeight,
@@ -306,6 +316,7 @@ export function AnnotationLayer({
         const newDraw: DrawingAnnotation = {
           id: generateAnnotationId("draw"),
           type: "draw",
+          pageUid,
           pageIndex,
           x: minX,
           y: minY,
@@ -346,6 +357,7 @@ export function AnnotationLayer({
           const newHighlight: HighlightAnnotation = {
             id: generateAnnotationId("highlight"),
             type: "highlight",
+            pageUid,
             pageIndex,
             x: pdfRect.x,
             y: pdfRect.y,

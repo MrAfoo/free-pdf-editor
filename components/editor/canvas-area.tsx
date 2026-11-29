@@ -31,6 +31,7 @@ import {
   ToolSettings,
 } from "@/types/pdf";
 import { isEditableTarget } from "@/lib/pdf/shortcuts";
+import { getPageUid, matchesPageKey } from "@/lib/pdf/page-operations";
 import { ensurePdfWorker } from "@/lib/pdf/load-pdf";
 import { renderPDFPageToCanvas } from "@/lib/pdf/render-pdf";
 import { extractPageText } from "@/lib/pdf/text-extraction";
@@ -381,7 +382,7 @@ export function EditorCanvasArea({
     if (!currentPage) return [];
     return textEdits.filter(
       (e) =>
-        e.pageIndex === currentPage.pageIndex &&
+        matchesPageKey(e, currentPage) &&
         (e.isDeleted ||
           e.currentText !== e.originalBlock.text ||
           Math.abs(e.deltaX) > 1e-3 ||
@@ -393,7 +394,7 @@ export function EditorCanvasArea({
   const currentPageImageEdits = React.useMemo(() => {
     if (!currentPage) return [];
     return imageEdits.filter((e) => {
-      if (e.pageIndex !== currentPage.pageIndex) return false;
+      if (!matchesPageKey(e, currentPage)) return false;
       if (e.isDeleted || e.replacementDataUrl) return true;
       const orig = e.originalImage.bounds;
       const curr = e.currentBounds;
@@ -410,7 +411,12 @@ export function EditorCanvasArea({
   React.useEffect(() => {
     let isMounted = true;
     const fetchPageContent = async () => {
-      if (!pdfDocProxy || !currentPage) {
+      if (
+        !pdfDocProxy ||
+        !currentPage ||
+        currentPage.sourceType === "blank" ||
+        currentPage.pageIndex < 0
+      ) {
         if (isMounted) {
           setCurrentPageProxy(null);
           setPageTextBlocks([]);
@@ -421,7 +427,7 @@ export function EditorCanvasArea({
       }
 
       try {
-        const pageProxy = await pdfDocProxy.getPage(currentPage.pageNumber);
+        const pageProxy = await pdfDocProxy.getPage(currentPage.pageIndex + 1);
         const result = await extractPageText(pageProxy, currentPage.pageIndex);
         if (!isMounted) return;
         setCurrentPageProxy(pageProxy);
@@ -500,8 +506,10 @@ export function EditorCanvasArea({
     let activeLoadingTask: { destroy?: () => Promise<void> } | null = null;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const pageContextKey = `${currentPage.pageIndex}:${currentPage.rotation}:${zoom}`;
+    const pageContextKey = `${getPageUid(currentPage)}:${currentPage.rotation}:${zoom}`;
     const hasStreamEdits =
+      currentPage.sourceType !== "blank" &&
+      currentPage.pageIndex >= 0 &&
       (currentPageEdits.length > 0 || currentPageImageEdits.length > 0) &&
       !!rawBytes &&
       rawBytes.byteLength > 0;
@@ -524,6 +532,43 @@ export function EditorCanvasArea({
       setRenderError(null);
 
       try {
+        const isBlankPage =
+          latestPage.sourceType === "blank" || latestPage.pageIndex < 0;
+
+        if (isBlankPage) {
+          const canvas = canvasRef.current;
+          const isRotated =
+            latestPage.rotation === 90 || latestPage.rotation === 270;
+          const baseW = isRotated
+            ? latestPage.dimensions.height
+            : latestPage.dimensions.width;
+          const baseH = isRotated
+            ? latestPage.dimensions.width
+            : latestPage.dimensions.height;
+          const displayW = Math.max(1, Math.floor(baseW * (latest.zoom || 1)));
+          const displayH = Math.max(1, Math.floor(baseH * (latest.zoom || 1)));
+          const outputScale =
+            typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+
+          canvas.width = Math.floor(displayW * outputScale);
+          canvas.height = Math.floor(displayH * outputScale);
+          canvas.style.width = `${displayW}px`;
+          canvas.style.height = `${displayH}px`;
+
+          const ctx = canvas.getContext?.("2d");
+          if (ctx) {
+            ctx.save();
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.restore();
+          }
+
+          if (isMounted && renderGenerationRef.current === myGen) {
+            setIsRendering(false);
+          }
+          return;
+        }
+
         const useMutatedPreview =
           (latest.currentPageEdits.length > 0 ||
             latest.currentPageImageEdits.length > 0) &&
@@ -572,7 +617,7 @@ export function EditorCanvasArea({
         } else {
           await renderPDFPageToCanvas(
             pdfDocProxy,
-            latestPage.pageNumber,
+            latestPage.pageIndex + 1,
             canvasRef.current,
             {
               scale: latest.zoom,
@@ -724,8 +769,7 @@ export function EditorCanvasArea({
     selectedTextBlock && currentPage
       ? textEdits.find(
           (e) =>
-            e.pageIndex === currentPage.pageIndex &&
-            e.blockId === selectedTextBlock.id
+            matchesPageKey(e, currentPage) && e.blockId === selectedTextBlock.id
         ) ?? null
       : null;
 
@@ -733,8 +777,7 @@ export function EditorCanvasArea({
     selectedImageItem && currentPage
       ? imageEdits.find(
           (e) =>
-            e.pageIndex === currentPage.pageIndex &&
-            e.imageId === selectedImageItem.id
+            matchesPageKey(e, currentPage) && e.imageId === selectedImageItem.id
         ) ?? null
       : null;
 
@@ -887,7 +930,7 @@ export function EditorCanvasArea({
         />
 
         {/* Document Text Search Highlight Layer */}
-        {currentPage && (
+        {currentPage && currentPage.sourceType !== "blank" && currentPage.pageIndex >= 0 && (
           <SearchHighlightLayer
             matches={searchMatches.filter(
               (m) => m.pageIndex === currentPage.pageIndex
@@ -902,6 +945,8 @@ export function EditorCanvasArea({
         {/* Existing PDF Embedded Image Detection & Editing Layer */}
         {currentPage && (
           <ImageLayer
+            pageUid={getPageUid(currentPage)}
+            pageSourceType={currentPage.sourceType}
             pageIndex={currentPage.pageIndex}
             rotation={currentPage.rotation}
             dimensions={currentPage.dimensions}
@@ -928,6 +973,8 @@ export function EditorCanvasArea({
         {/* Existing PDF Text Detection & Editing Layer (Phase 7.1 & 7.2) */}
         {currentPage && (
           <TextLayer
+            pageUid={getPageUid(currentPage)}
+            pageSourceType={currentPage.sourceType}
             pageIndex={currentPage.pageIndex}
             rotation={currentPage.rotation}
             dimensions={currentPage.dimensions}
@@ -969,6 +1016,8 @@ export function EditorCanvasArea({
         {currentPage && (
           <SelectableTextOverlay
             active={activeTool === "copy"}
+            pageUid={getPageUid(currentPage)}
+            pageSourceType={currentPage.sourceType}
             pageIndex={currentPage.pageIndex}
             dimensions={currentPage.dimensions}
             rotation={currentPage.rotation}
@@ -982,6 +1031,8 @@ export function EditorCanvasArea({
         {/* Interactive Annotation Overlay Layer */}
         {currentPage && (
           <AnnotationLayer
+            pageUid={getPageUid(currentPage)}
+            pageSourceType={currentPage.sourceType}
             pageIndex={currentPage.pageIndex}
             rotation={currentPage.rotation}
             dimensions={currentPage.dimensions}

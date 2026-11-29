@@ -1,6 +1,7 @@
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { PDFDocumentMetadata, PDFPageInfo, PageRotation } from "@/types/pdf";
+import { generatePageUid } from "@/lib/pdf/page-operations";
 import {
   validatePdfFile,
   validatePageCount,
@@ -118,6 +119,8 @@ export async function loadPDFDocument(
       const viewport = pageProxy.getViewport({ scale: 1.0, rotation });
 
       pages.push({
+        uid: generatePageUid(),
+        sourceType: "original",
         pageIndex: pageNum - 1,
         pageNumber: pageNum,
         rotation,

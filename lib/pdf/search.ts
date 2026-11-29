@@ -180,15 +180,22 @@ export async function searchDocumentText(
     return { matches, matchesByPage, totalCount: 0, aborted: true };
   }
 
+  const editsByUidAndBlock = new Map<string, ExistingTextEdit>();
   const editsByPageAndBlock = new Map<string, ExistingTextEdit>();
   for (const edit of textEdits) {
-    editsByPageAndBlock.set(`${edit.pageIndex}:${edit.blockId}`, edit);
+    if (edit.pageUid) {
+      editsByUidAndBlock.set(`${edit.pageUid}:${edit.blockId}`, edit);
+    } else {
+      editsByPageAndBlock.set(`${edit.pageIndex}:${edit.blockId}`, edit);
+    }
   }
 
   const targetPages: Array<{
     viewIndex: number;
     pageIndex: number;
     pageNumber: number;
+    uid?: string;
+    isBlank: boolean;
   }> = pagesOrder
     ? pagesOrder
         .filter((p) => !p.isDeleted)
@@ -196,11 +203,15 @@ export async function searchDocumentText(
           viewIndex: viewIdx,
           pageIndex: p.pageIndex,
           pageNumber: viewIdx + 1,
+          uid: p.uid,
+          isBlank: p.sourceType === "blank" || p.pageIndex < 0,
         }))
     : Array.from({ length: pdfDocProxy.numPages }, (_, idx) => ({
         viewIndex: idx,
         pageIndex: idx,
         pageNumber: idx + 1,
+        uid: undefined,
+        isBlank: false,
       }));
 
   const regex = buildSearchRegex(query, caseSensitive, wholeWord);
@@ -224,6 +235,10 @@ export async function searchDocumentText(
     }
 
     const target = targetPages[i];
+    if (target.isBlank || target.pageIndex < 0) {
+      continue;
+    }
+
     const pageProxy = await pdfDocProxy.getPage(target.pageIndex + 1);
     let pageMatches: PdfSearchMatch[] = [];
 
@@ -239,9 +254,11 @@ export async function searchDocumentText(
       }
 
       for (const block of extracted.blocks) {
-        const edit = editsByPageAndBlock.get(
-          `${target.pageIndex}:${block.id}`
-        );
+        const edit =
+          (target.uid
+            ? editsByUidAndBlock.get(`${target.uid}:${block.id}`)
+            : undefined) ??
+          editsByPageAndBlock.get(`${target.pageIndex}:${block.id}`);
         if (edit?.isDeleted) {
           continue;
         }

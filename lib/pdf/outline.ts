@@ -78,7 +78,7 @@ export function resolveOutlineTargetPageIndex(
     return null;
   }
   const currentIdx = pages.findIndex(
-    (p) => !p.isDeleted && p.pageIndex === originalPageIndex
+    (p) => !p.isDeleted && p.sourceType !== "blank" && p.pageIndex === originalPageIndex
   );
   return currentIdx >= 0 ? currentIdx : null;
 }

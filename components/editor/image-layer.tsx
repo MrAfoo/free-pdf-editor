@@ -14,11 +14,15 @@ import {
   ExistingImageEdit,
   PageDimensions,
   PageRotation,
+  PageSourceType,
   PDFImageBounds,
   PDFImageItem,
 } from "@/types/pdf";
+import { matchesPageKey } from "@/lib/pdf/page-operations";
 
 export interface ImageLayerProps {
+  pageUid?: string;
+  pageSourceType?: PageSourceType;
   pageIndex: number;
   rotation: PageRotation;
   dimensions: PageDimensions;
@@ -50,6 +54,8 @@ interface ImageDragSession {
  * selection, drag-to-move, proportional/free corner resizing, replacement, and deletion.
  */
 export function ImageLayer({
+  pageUid,
+  pageSourceType,
   pageIndex,
   rotation,
   dimensions,
@@ -83,12 +89,18 @@ export function ImageLayer({
   const editsByImageId = React.useMemo(() => {
     const map = new Map<string, ExistingImageEdit>();
     for (const edit of imageEdits) {
-      if (edit.pageIndex === pageIndex) {
+      if (
+        matchesPageKey(edit, {
+          uid: pageUid,
+          pageIndex,
+          sourceType: pageSourceType,
+        })
+      ) {
         map.set(edit.imageId, edit);
       }
     }
     return map;
-  }, [imageEdits, pageIndex]);
+  }, [imageEdits, pageUid, pageIndex, pageSourceType]);
 
   // Keyboard shortcuts for selected existing image: Esc deselect, Del/Backspace delete
   React.useEffect(() => {

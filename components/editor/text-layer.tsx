@@ -7,8 +7,10 @@ import {
   ExistingTextEdit,
   PageDimensions,
   PageRotation,
+  PageSourceType,
   PDFTextBlock,
 } from "@/types/pdf";
+import { matchesPageKey } from "@/lib/pdf/page-operations";
 import {
   pdfRectToScreenRect,
   screenToPdfCoordinates,
@@ -20,6 +22,8 @@ import {
 } from "@/lib/pdf/editing-engine";
 
 export interface TextLayerProps {
+  pageUid?: string;
+  pageSourceType?: PageSourceType;
   pageIndex: number;
   rotation: PageRotation;
   dimensions: PageDimensions;
@@ -49,6 +53,8 @@ interface DragSession {
  * synchronized with canvas zoom and page rotation.
  */
 export function TextLayer({
+  pageUid,
+  pageSourceType,
   pageIndex,
   rotation,
   dimensions,
@@ -83,16 +89,22 @@ export function TextLayer({
     [dimensions.width, dimensions.height, zoom, rotation]
   );
 
-  // Build quick lookup of pending edits for this page
+  // Build quick lookup of pending edits for this page instance
   const editsByBlockId = React.useMemo(() => {
     const map = new Map<string, ExistingTextEdit>();
     for (const edit of textEdits) {
-      if (edit.pageIndex === pageIndex) {
+      if (
+        matchesPageKey(edit, {
+          uid: pageUid,
+          pageIndex,
+          sourceType: pageSourceType,
+        })
+      ) {
         map.set(edit.blockId, edit);
       }
     }
     return map;
-  }, [textEdits, pageIndex]);
+  }, [textEdits, pageUid, pageIndex, pageSourceType]);
 
   // Keyboard shortcuts: Escape to deselect, Delete/Backspace to remove selected editable block
   React.useEffect(() => {

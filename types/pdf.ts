@@ -3,6 +3,7 @@
  */
 
 export type PageRotation = 0 | 90 | 180 | 270;
+export type PageSourceType = "original" | "blank";
 
 export interface PageDimensions {
   width: number;
@@ -11,7 +12,9 @@ export interface PageDimensions {
 }
 
 export interface PDFPageInfo {
-  pageIndex: number; // 0-based original index
+  uid?: string; // Unique page instance id (allows blank/duplicate pages to key edits independently)
+  sourceType?: PageSourceType; // "original" | "blank"
+  pageIndex: number; // 0-based original index (-1 for blank pages)
   pageNumber: number; // 1-based display number
   rotation: PageRotation;
   dimensions: PageDimensions;
@@ -46,6 +49,7 @@ export type AnnotationType = "text" | "image" | "draw" | "highlight";
 export interface BaseAnnotation {
   id: string;
   type: AnnotationType;
+  pageUid?: string; // Target page uid (prevents blank/duplicate pages from sharing annotations)
   pageIndex: number;
   x: number; // In PDF coordinate points
   y: number; // In PDF coordinate points
@@ -207,6 +211,7 @@ export interface ExistingTextStyleEdit {
 export interface ExistingTextEdit {
   id: string;
   blockId: string;
+  pageUid?: string;
   pageIndex: number;
   originalBlock: PDFTextBlock;
   currentText: string;
@@ -248,6 +253,7 @@ export interface PDFImageItem {
 export interface ExistingImageEdit {
   id: string;
   imageId: string;
+  pageUid?: string;
   pageIndex: number;
   originalImage: PDFImageItem;
   currentBounds: PDFImageBounds;

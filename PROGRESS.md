@@ -37,7 +37,11 @@
 - [x] **P08 — Print**
   - **Date:** 2026-11-29
   - **Branch:** `p08-print`
-  - **Notes:** Added `lib/pdf/print-pdf.ts` (`printPdfBytes` creating a Blob URL into a hidden iframe, calling `contentWindow.print()` on load, cleaning up DOM + revoking URL on `afterprint`/timeout, with new-tab fallback when iframe printing is unsupported/mobile), added `Print PDF` button in `EditorTopBar`, added `Ctrl/Cmd+P` (`preventDefault` only when a document is open) + double-trigger lock in `app/editor/page.tsx` printing the current edited PDF (`runExportModifiedPDF`) or original `rawBytes`, and added `tests/unit/p08-print.test.tsx` (4 tests).
+  - **Notes:** Added `lib/pdf/print-pdf.ts` (`printPdfBytes` creating a Blob URL into a hidden iframe, calling `contentWindow.print()` on load, cleaning up DOM + revoking URL on `afterprint` or 60s fallback timeout, with new-tab fallback when iframe printing is unsupported/mobile), added `Print PDF` button in `EditorTopBar`, added `Ctrl/Cmd+P` (`preventDefault` only when a document is open) + double-trigger lock in `app/editor/page.tsx` printing the current edited PDF (`runExportModifiedPDF`) or original `rawBytes`, and added `tests/unit/p08-print.test.tsx` (4 tests).
+- [x] **P09 — Insert blank page, duplicate page, extract pages inside the editor**
+  - **Date:** 2026-11-29
+  - **Branch:** `p09-page-management`
+  - **Notes:** Added `uid` & `sourceType` (`"original" | "blank"`) to `PDFPageInfo` and `pageUid` keying (`getPageUid`, `matchesPageKey`) across `annotations`, `textEdits`, `imageEdits`, `AnnotationLayer`, `TextLayer`, `ImageLayer`, `SelectableTextOverlay`, `EditorCanvasArea`, `EditorSidebar`, `search.ts`, `outline.ts`, and `exportModifiedPDF`. Added `insertBlankPage`, `duplicatePage`, and `duplicatePageBundle` in `lib/pdf/page-operations.ts`, isolated `copyPages()` calls for duplicate source pages + `addPage([w, h])` for blank pages in `lib/pdf/export-pdf.ts`, blank-page white canvas/thumbnail guards avoiding out-of-range `getPage`, and Sidebar Insert Blank / Duplicate / multi-select Extract actions wired through Undo/Redo. Added `tests/unit/p09-page-management.test.tsx` (5 tests).
 
 ---
 

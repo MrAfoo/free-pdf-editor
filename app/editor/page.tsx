@@ -33,8 +33,20 @@ import { Button } from "@/components/ui/button";
 import { GlobalDropOverlay } from "@/components/upload/global-drop-overlay";
 import { getAndClearPendingPdfFile } from "@/lib/pdf/pending-file";
 import { loadPDFDocument } from "@/lib/pdf/load-pdf";
-import { rotatePage, reorderPages, deletePage } from "@/lib/pdf/page-operations";
-import { savePdfBytes, type PdfExportOptions } from "@/lib/pdf/save-file";
+import {
+  rotatePage,
+  reorderPages,
+  deletePage,
+  insertBlankPage,
+  duplicatePageBundle,
+  getPageUid,
+  matchesPageKey,
+} from "@/lib/pdf/page-operations";
+import {
+  savePdfBytes,
+  sanitizePdfFilename,
+  type PdfExportOptions,
+} from "@/lib/pdf/save-file";
 import { printPdfBytes } from "@/lib/pdf/print-pdf";
 import { runExportModifiedPDF } from "@/lib/pdf/worker-client";
 import {
@@ -127,6 +139,7 @@ export default function EditorPage() {
   const [isLoadingDocument, setIsLoadingDocument] =
     React.useState<boolean>(false);
   const [isExporting, setIsExporting] = React.useState<boolean>(false);
+  const [isExtractingPages, setIsExtractingPages] = React.useState<boolean>(false);
   const [isPrinting, setIsPrinting] = React.useState<boolean>(false);
   const isExportingRef = React.useRef<boolean>(false);
   const isPrintingRef = React.useRef<boolean>(false);
@@ -206,6 +219,9 @@ export default function EditorPage() {
       setAnnotations(previous.annotations);
       setTextEdits(previous.textEdits);
       setImageEdits(previous.imageEdits);
+      setSelectedPageIndex((prev) =>
+        Math.max(0, Math.min(prev, Math.max(0, previous.pages.length - 1)))
+      );
       setHasUnsavedChanges(true);
       return currentUndo.slice(0, currentUndo.length - 1);
     });
@@ -228,6 +244,9 @@ export default function EditorPage() {
       setAnnotations(next.annotations);
       setTextEdits(next.textEdits);
       setImageEdits(next.imageEdits);
+      setSelectedPageIndex((prev) =>
+        Math.max(0, Math.min(prev, Math.max(0, next.pages.length - 1)))
+      );
       setHasUnsavedChanges(true);
       return currentRedo.slice(0, currentRedo.length - 1);
     });
@@ -625,12 +644,37 @@ export default function EditorPage() {
     setHasUnsavedChanges(true);
   };
 
+  const resolveEditPageContext = (fallbackPageIndex: number) => {
+    const active = pages[selectedPageIndex] || pages[0];
+    const target =
+      active && active.pageIndex === fallbackPageIndex
+        ? active
+        : pages.find((p) => p.pageIndex === fallbackPageIndex) ?? active;
+    if (!target) {
+      return {
+        uid: `orig-${fallbackPageIndex}`,
+        pageIndex: fallbackPageIndex,
+        sourceType: "original" as const,
+      };
+    }
+    return {
+      uid: getPageUid(target),
+      pageIndex: target.pageIndex,
+      sourceType: target.sourceType,
+    };
+  };
+
   /**
    * Annotation handlers with Undo/Redo tracking
    */
   const handleAddAnnotation = (newAnnot: Annotation) => {
+    const active = pages[selectedPageIndex] || pages[0];
+    const stamped: Annotation =
+      newAnnot.pageUid || !active
+        ? newAnnot
+        : { ...newAnnot, pageUid: getPageUid(active) };
     pushHistorySnapshot();
-    setAnnotations((prev) => [...prev, newAnnot]);
+    setAnnotations((prev) => [...prev, stamped]);
     setHasUnsavedChanges(true);
   };
 
@@ -655,14 +699,16 @@ export default function EditorPage() {
    * Phase 7.2: Existing PDF Content Stream Text Editing Handlers (Undo/Redo tracked)
    */
   const handleEditTextBlock = (block: PDFTextBlock, newText: string) => {
+    const pageCtx = resolveEditPageContext(block.pageIndex);
     pushHistorySnapshot();
     setTextEdits((prev) => {
       const existing = prev.find(
-        (e) => e.pageIndex === block.pageIndex && e.blockId === block.id
+        (e) => matchesPageKey(e, pageCtx) && e.blockId === block.id
       );
       const updatedEntry: ExistingTextEdit = existing
         ? {
             ...existing,
+            pageUid: pageCtx.uid,
             currentText: newText,
             isDeleted: false,
             updatedAt: getAnnotationTimestamp(),
@@ -670,6 +716,7 @@ export default function EditorPage() {
         : {
             id: generateAnnotationId("txtedit"),
             blockId: block.id,
+            pageUid: pageCtx.uid,
             pageIndex: block.pageIndex,
             originalBlock: block,
             currentText: newText,
@@ -682,7 +729,7 @@ export default function EditorPage() {
 
       return existing
         ? prev.map((e) =>
-            e.pageIndex === block.pageIndex && e.blockId === block.id
+            matchesPageKey(e, pageCtx) && e.blockId === block.id
               ? updatedEntry
               : e
           )
@@ -697,16 +744,18 @@ export default function EditorPage() {
     deltaY: number
   ) => {
     if (Math.abs(deltaX) < 1e-3 && Math.abs(deltaY) < 1e-3) return;
+    const pageCtx = resolveEditPageContext(block.pageIndex);
     pushHistorySnapshot();
     setTextEdits((prev) => {
       const existing = prev.find(
-        (e) => e.pageIndex === block.pageIndex && e.blockId === block.id
+        (e) => matchesPageKey(e, pageCtx) && e.blockId === block.id
       );
       const nextDeltaX = (existing?.deltaX ?? 0) + deltaX;
       const nextDeltaY = (existing?.deltaY ?? 0) + deltaY;
       const updatedEntry: ExistingTextEdit = existing
         ? {
             ...existing,
+            pageUid: pageCtx.uid,
             deltaX: nextDeltaX,
             deltaY: nextDeltaY,
             currentBounds: {
@@ -720,6 +769,7 @@ export default function EditorPage() {
         : {
             id: generateAnnotationId("txtedit"),
             blockId: block.id,
+            pageUid: pageCtx.uid,
             pageIndex: block.pageIndex,
             originalBlock: block,
             currentText: block.text,
@@ -736,7 +786,7 @@ export default function EditorPage() {
 
       return existing
         ? prev.map((e) =>
-            e.pageIndex === block.pageIndex && e.blockId === block.id
+            matchesPageKey(e, pageCtx) && e.blockId === block.id
               ? updatedEntry
               : e
           )
@@ -746,20 +796,23 @@ export default function EditorPage() {
   };
 
   const handleDeleteTextBlock = (block: PDFTextBlock) => {
+    const pageCtx = resolveEditPageContext(block.pageIndex);
     pushHistorySnapshot();
     setTextEdits((prev) => {
       const existing = prev.find(
-        (e) => e.pageIndex === block.pageIndex && e.blockId === block.id
+        (e) => matchesPageKey(e, pageCtx) && e.blockId === block.id
       );
       const updatedEntry: ExistingTextEdit = existing
         ? {
             ...existing,
+            pageUid: pageCtx.uid,
             isDeleted: true,
             updatedAt: getAnnotationTimestamp(),
           }
         : {
             id: generateAnnotationId("txtedit"),
             blockId: block.id,
+            pageUid: pageCtx.uid,
             pageIndex: block.pageIndex,
             originalBlock: block,
             currentText: "",
@@ -772,7 +825,7 @@ export default function EditorPage() {
 
       return existing
         ? prev.map((e) =>
-            e.pageIndex === block.pageIndex && e.blockId === block.id
+            matchesPageKey(e, pageCtx) && e.blockId === block.id
               ? updatedEntry
               : e
           )
@@ -819,14 +872,15 @@ export default function EditorPage() {
   );
 
   const handleRevertTextBlock = (block: PDFTextBlock) => {
+    const pageCtx = resolveEditPageContext(block.pageIndex);
     const exists = textEdits.some(
-      (e) => e.pageIndex === block.pageIndex && e.blockId === block.id
+      (e) => matchesPageKey(e, pageCtx) && e.blockId === block.id
     );
     if (!exists) return;
     pushHistorySnapshot();
     setTextEdits((prev) =>
       prev.filter(
-        (e) => !(e.pageIndex === block.pageIndex && e.blockId === block.id)
+        (e) => !(matchesPageKey(e, pageCtx) && e.blockId === block.id)
       )
     );
     setHasUnsavedChanges(true);
@@ -839,10 +893,11 @@ export default function EditorPage() {
     block: PDFTextBlock,
     styleUpdate: ExistingTextStyleEdit
   ) => {
+    const pageCtx = resolveEditPageContext(block.pageIndex);
     pushHistorySnapshot();
     setTextEdits((prev) => {
       const existing = prev.find(
-        (e) => e.pageIndex === block.pageIndex && e.blockId === block.id
+        (e) => matchesPageKey(e, pageCtx) && e.blockId === block.id
       );
       const mergedStyle: ExistingTextStyleEdit = {
         ...existing?.style,
@@ -851,6 +906,7 @@ export default function EditorPage() {
       const updatedEntry: ExistingTextEdit = existing
         ? {
             ...existing,
+            pageUid: pageCtx.uid,
             style: mergedStyle,
             isDeleted: false,
             updatedAt: getAnnotationTimestamp(),
@@ -858,6 +914,7 @@ export default function EditorPage() {
         : {
             id: generateAnnotationId("txtedit"),
             blockId: block.id,
+            pageUid: pageCtx.uid,
             pageIndex: block.pageIndex,
             originalBlock: block,
             currentText: block.text,
@@ -871,7 +928,7 @@ export default function EditorPage() {
 
       return existing
         ? prev.map((e) =>
-            e.pageIndex === block.pageIndex && e.blockId === block.id
+            matchesPageKey(e, pageCtx) && e.blockId === block.id
               ? updatedEntry
               : e
           )
@@ -887,15 +944,19 @@ export default function EditorPage() {
     image: PDFImageItem,
     updater: (existing: ExistingImageEdit | undefined) => ExistingImageEdit
   ) => {
+    const pageCtx = resolveEditPageContext(image.pageIndex);
     pushHistorySnapshot();
     setImageEdits((prev) => {
       const existing = prev.find(
-        (e) => e.pageIndex === image.pageIndex && e.imageId === image.id
+        (e) => matchesPageKey(e, pageCtx) && e.imageId === image.id
       );
-      const nextEntry = updater(existing);
+      const nextEntry: ExistingImageEdit = {
+        ...updater(existing),
+        pageUid: pageCtx.uid,
+      };
       return existing
         ? prev.map((e) =>
-            e.pageIndex === image.pageIndex && e.imageId === image.id
+            matchesPageKey(e, pageCtx) && e.imageId === image.id
               ? nextEntry
               : e
           )
@@ -978,14 +1039,15 @@ export default function EditorPage() {
   };
 
   const handleRevertExistingImage = (image: PDFImageItem) => {
+    const pageCtx = resolveEditPageContext(image.pageIndex);
     const exists = imageEdits.some(
-      (e) => e.pageIndex === image.pageIndex && e.imageId === image.id
+      (e) => matchesPageKey(e, pageCtx) && e.imageId === image.id
     );
     if (!exists) return;
     pushHistorySnapshot();
     setImageEdits((prev) =>
       prev.filter(
-        (e) => !(e.pageIndex === image.pageIndex && e.imageId === image.id)
+        (e) => !(matchesPageKey(e, pageCtx) && e.imageId === image.id)
       )
     );
     setHasUnsavedChanges(true);
@@ -1113,6 +1175,7 @@ export default function EditorPage() {
         const newImageAnnot: ImageAnnotation = {
           id: generateAnnotationId("img"),
           type: "image",
+          pageUid: currentPage ? getPageUid(currentPage) : undefined,
           pageIndex: currentPage.pageIndex,
           x,
           y,
@@ -1154,6 +1217,82 @@ export default function EditorPage() {
   const handleMovePage = (fromIndex: number, toIndex: number) => {
     applyPageMutation(reorderPages(pages, fromIndex, toIndex));
     setSelectedPageIndex(toIndex);
+  };
+
+  const handleInsertBlankPage = (afterIndex: number) => {
+    if (pages.length === 0) return;
+    const clampedAfter = Math.max(0, Math.min(pages.length - 1, afterIndex));
+    const nextPages = insertBlankPage(pages, clampedAfter);
+    applyPageMutation(nextPages);
+    setSelectedPageIndex(clampedAfter + 1);
+    setSelectedAnnotationId(null);
+    setSelectedTextBlock(null);
+    setSelectedImageItem(null);
+  };
+
+  const handleDuplicatePage = (index: number) => {
+    if (index < 0 || index >= pages.length) return;
+    pushHistorySnapshot();
+    const duplicated = duplicatePageBundle(
+      { pages, annotations, textEdits, imageEdits },
+      index
+    );
+    setPages(duplicated.pages);
+    setAnnotations(duplicated.annotations);
+    setTextEdits(duplicated.textEdits);
+    setImageEdits(duplicated.imageEdits);
+    setSelectedPageIndex(index + 1);
+    setHasUnsavedChanges(true);
+  };
+
+  const handleExtractPages = async (indices: number[]) => {
+    if (!rawBytes || !document || pages.length === 0 || isExtractingPages) return;
+
+    const validIndices = Array.from(new Set(indices))
+      .filter((idx) => idx >= 0 && idx < pages.length)
+      .sort((a, b) => a - b);
+
+    if (validIndices.length === 0) return;
+
+    const subsetPages = validIndices.map((idx, pos) => ({
+      ...pages[idx],
+      pageNumber: pos + 1,
+    }));
+
+    setIsExtractingPages(true);
+    setStatusNotice(null);
+
+    try {
+      const extractedBytes = await runExportModifiedPDF({
+        originalBytes: rawBytes,
+        pages: subsetPages,
+        annotations,
+        textEdits,
+        imageEdits,
+      });
+
+      const baseName = document.name.replace(/\.[^/.]+$/, "");
+      const sanitized = sanitizePdfFilename(`${baseName}-extracted.pdf`);
+      const targetName = sanitized.valid ? sanitized.filename : "extracted-pages.pdf";
+
+      const saveResult = await savePdfBytes(extractedBytes, targetName);
+      if (saveResult.cancelled) return;
+
+      setStatusNotice({
+        type: "success",
+        message: `Extracted ${subsetPages.length} ${
+          subsetPages.length === 1 ? "page" : "pages"
+        } into "${saveResult.filename}".`,
+      });
+    } catch (err: unknown) {
+      const e = err as { message?: string };
+      setStatusNotice({
+        type: "error",
+        message: e?.message || "Failed to extract selected pages.",
+      });
+    } finally {
+      setIsExtractingPages(false);
+    }
   };
 
   /**
@@ -1241,7 +1380,10 @@ export default function EditorPage() {
         textEdits.length > 0 ||
         imageEdits.length > 0 ||
         pages.length !== document.pageCount ||
-        pages.some((p, idx) => p.rotation !== 0 || p.pageIndex !== idx);
+        pages.some(
+          (p, idx) =>
+            p.sourceType === "blank" || p.rotation !== 0 || p.pageIndex !== idx
+        );
 
       const bytesToPrint = hasEdits
         ? await runExportModifiedPDF({
@@ -1397,6 +1539,10 @@ export default function EditorPage() {
           onRotatePage={handleRotatePage}
           onDeletePage={handleDeletePage}
           onMovePage={handleMovePage}
+          onInsertBlankPage={handleInsertBlankPage}
+          onDuplicatePage={handleDuplicatePage}
+          onExtractPages={handleExtractPages}
+          isExtractingPages={isExtractingPages}
         />
 
         <EditorCanvasArea

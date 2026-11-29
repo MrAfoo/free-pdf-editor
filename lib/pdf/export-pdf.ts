@@ -16,6 +16,7 @@ import {
   HighlightAnnotation,
 } from "@/types/pdf";
 import { hexToRgb } from "@/lib/pdf/annotations";
+import { matchesPageKey } from "@/lib/pdf/page-operations";
 import {
   applyImageEditsToPageAsync,
   applyTextEditsToPageAsync,
@@ -81,47 +82,83 @@ export async function exportModifiedPDF(
     return fontCache.get(fontName)!;
   };
 
-  // Copy pages in the new reordered sequence
-  const pageIndicesToCopy = activePages.map((p) => p.pageIndex);
-  const copiedPages = await newPdfDoc.copyPages(sourcePdfDoc, pageIndicesToCopy);
+  // Copy non-blank source pages: batch first occurrences for speed, and use isolated
+  // copyPages() calls for duplicates so each duplicate owns independent /Contents & /Resources.
+  const seenOriginalIndices = new Set<number>();
+  const batchIndices: number[] = [];
+  for (const p of activePages) {
+    if (p.sourceType !== "blank" && p.pageIndex >= 0 && !seenOriginalIndices.has(p.pageIndex)) {
+      seenOriginalIndices.add(p.pageIndex);
+      batchIndices.push(p.pageIndex);
+    }
+  }
 
-  for (let i = 0; i < copiedPages.length; i++) {
-    const copiedPage = copiedPages[i];
+  const batchCopied =
+    batchIndices.length > 0
+      ? await newPdfDoc.copyPages(sourcePdfDoc, batchIndices)
+      : [];
+  const firstCopyBySourceIndex = new Map<number, (typeof batchCopied)[number]>();
+  for (let b = 0; b < batchIndices.length; b++) {
+    firstCopyBySourceIndex.set(batchIndices[b], batchCopied[b]);
+  }
+  const consumedFirstCopy = new Set<number>();
+
+  for (let i = 0; i < activePages.length; i++) {
     const pageState = activePages[i];
+    const isBlankPage =
+      pageState.sourceType === "blank" || pageState.pageIndex < 0;
 
-    // Apply existing PDF content-stream text edits & typography styling (Phase 7.2 & 7.3)
-    const pageTextEdits = textEdits.filter(
-      (e) => e.pageIndex === pageState.pageIndex
-    );
-    if (pageTextEdits.length > 0) {
-      const editResult = await applyTextEditsToPageAsync(
-        newPdfDoc,
-        copiedPage,
-        pageTextEdits
+    let copiedPage;
+    if (isBlankPage) {
+      copiedPage = newPdfDoc.addPage([
+        pageState.dimensions.width || 612,
+        pageState.dimensions.height || 792,
+      ]);
+    } else if (!consumedFirstCopy.has(pageState.pageIndex)) {
+      consumedFirstCopy.add(pageState.pageIndex);
+      copiedPage = firstCopyBySourceIndex.get(pageState.pageIndex)!;
+    } else {
+      const [isolatedDuplicate] = await newPdfDoc.copyPages(sourcePdfDoc, [
+        pageState.pageIndex,
+      ]);
+      copiedPage = isolatedDuplicate;
+    }
+
+    if (!isBlankPage) {
+      // Apply existing PDF content-stream text edits & typography styling (Phase 7.2 & 7.3)
+      const pageTextEdits = textEdits.filter((e) =>
+        matchesPageKey(e, pageState)
       );
-      if (!editResult.success && editResult.errors.length > 0) {
-        throw new Error(editResult.errors[0]);
+      if (pageTextEdits.length > 0) {
+        const editResult = await applyTextEditsToPageAsync(
+          newPdfDoc,
+          copiedPage,
+          pageTextEdits
+        );
+        if (!editResult.success && editResult.errors.length > 0) {
+          throw new Error(editResult.errors[0]);
+        }
+      }
+
+      // Apply existing embedded PDF image edits (delete, move, resize, replace)
+      const pageImageEdits = imageEdits.filter((e) =>
+        matchesPageKey(e, pageState)
+      );
+      if (pageImageEdits.length > 0) {
+        const imageEditResult = await applyImageEditsToPageAsync(
+          newPdfDoc,
+          copiedPage,
+          pageImageEdits
+        );
+        if (!imageEditResult.success && imageEditResult.errors.length > 0) {
+          throw new Error(imageEditResult.errors[0]);
+        }
       }
     }
 
-    // Apply existing embedded PDF image edits (delete, move, resize, replace)
-    const pageImageEdits = imageEdits.filter(
-      (e) => e.pageIndex === pageState.pageIndex
-    );
-    if (pageImageEdits.length > 0) {
-      const imageEditResult = await applyImageEditsToPageAsync(
-        newPdfDoc,
-        copiedPage,
-        pageImageEdits
-      );
-      if (!imageEditResult.success && imageEditResult.errors.length > 0) {
-        throw new Error(imageEditResult.errors[0]);
-      }
-    }
-
-    // Find all annotations attached to this original page
-    const pageAnnotations = annotations.filter(
-      (a) => a.pageIndex === pageState.pageIndex
+    // Find all annotations attached to this page instance (keyed by uid when present)
+    const pageAnnotations = annotations.filter((a) =>
+      matchesPageKey(a, pageState)
     );
 
     // Render annotations onto the page before finalizing page rotation
@@ -243,7 +280,10 @@ export async function exportModifiedPDF(
     // Apply rotation
     copiedPage.setRotation(degrees(pageState.rotation));
 
-    newPdfDoc.addPage(copiedPage);
+    // addPage() already inserted blank pages into newPdfDoc; copied pages must be appended
+    if (!isBlankPage) {
+      newPdfDoc.addPage(copiedPage);
+    }
   }
 
   // Save the result

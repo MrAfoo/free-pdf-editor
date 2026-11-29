@@ -14,9 +14,13 @@ import {
   FileQuestion,
   Loader2,
   GripVertical,
+  FilePlus,
+  Copy,
+  FileOutput,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PDFPageInfo } from "@/types/pdf";
+import { getPageUid } from "@/lib/pdf/page-operations";
 import { renderPageThumbnail } from "@/lib/pdf/render-pdf";
 import { extractPdfOutline, PdfOutlineItem } from "@/lib/pdf/outline";
 import { OutlineTree } from "@/components/editor/outline-tree";
@@ -31,6 +35,10 @@ export interface EditorSidebarProps {
   onRotatePage?: (index: number, delta: 90 | -90) => void;
   onDeletePage?: (index: number) => void;
   onMovePage?: (fromIndex: number, toIndex: number) => void;
+  onInsertBlankPage?: (afterIndex: number) => void;
+  onDuplicatePage?: (index: number) => void;
+  onExtractPages?: (indices: number[]) => void;
+  isExtractingPages?: boolean;
 }
 
 /**
@@ -77,11 +85,16 @@ export function EditorSidebar({
   onRotatePage,
   onDeletePage,
   onMovePage,
+  onInsertBlankPage,
+  onDuplicatePage,
+  onExtractPages,
+  isExtractingPages = false,
 }: EditorSidebarProps) {
   const hasPages = pages.length > 0;
   const isTargetSelected = hasPages && selectedPageIndex >= 0;
 
   const [activeTab, setActiveTab] = React.useState<"thumbnails" | "bookmarks">("thumbnails");
+  const [checkedPageUids, setCheckedPageUids] = React.useState<Set<string>>(() => new Set());
   const [outlineItems, setOutlineItems] = React.useState<PdfOutlineItem[]>([]);
   const [outlineLoadedForProxy, setOutlineLoadedForProxy] =
     React.useState<PDFDocumentProxy | null>(null);
@@ -109,9 +122,34 @@ export function EditorSidebar({
     setPrevDocProxy(pdfDocProxy);
     setThumbnails({});
     setVisibleIndices(new Set());
+    setCheckedPageUids(new Set());
     setOutlineItems([]);
     setOutlineLoadedForProxy(null);
   }
+
+  const togglePageChecked = React.useCallback((uid: string) => {
+    setCheckedPageUids((prev) => {
+      const next = new Set(prev);
+      if (next.has(uid)) {
+        next.delete(uid);
+      } else {
+        next.add(uid);
+      }
+      return next;
+    });
+  }, []);
+
+  const selectedExtractionIndices = React.useMemo(() => {
+    if (pages.length === 0) return [];
+    const checked = pages
+      .map((p, idx) => (checkedPageUids.has(getPageUid(p)) ? idx : -1))
+      .filter((idx) => idx >= 0);
+    if (checked.length > 0) return checked;
+    if (selectedPageIndex >= 0 && selectedPageIndex < pages.length) {
+      return [selectedPageIndex];
+    }
+    return [];
+  }, [pages, checkedPageUids, selectedPageIndex]);
 
   // Extract PDF outline lazily when the Bookmarks tab is opened for the current document
   React.useEffect(() => {
@@ -218,8 +256,8 @@ export function EditorSidebar({
         const allowedKeys = new Set<string>();
         keepWindow.forEach((idx) => {
           const p = pages[idx];
-          if (p) {
-            allowedKeys.add(`${p.pageNumber}-${p.rotation}`);
+          if (p && p.sourceType !== "blank" && p.pageIndex >= 0) {
+            allowedKeys.add(`${p.pageIndex}-${p.rotation}`);
           }
         });
 
@@ -243,14 +281,14 @@ export function EditorSidebar({
       for (const idx of indicesToRender) {
         if (!isMounted) break;
         const page = pages[idx];
-        if (!page) continue;
+        if (!page || page.sourceType === "blank" || page.pageIndex < 0) continue;
 
-        const key = `${page.pageNumber}-${page.rotation}`;
+        const key = `${page.pageIndex}-${page.rotation}`;
         if (!thumbnailsRef.current[key]) {
           try {
             const dataUrl = await renderPageThumbnail(
               pdfDocProxy,
-              page.pageNumber,
+              page.pageIndex + 1,
               360,
               page.rotation
             );
@@ -403,90 +441,147 @@ export function EditorSidebar({
         {/* Page Actions Toolbar (hidden when Bookmarks tab is active) */}
         <div
           className={cn(
-            "px-3 py-2 border-b border-neutral-200 dark:border-neutral-800 bg-white/50 dark:bg-neutral-900/50 flex items-center justify-between gap-1",
+            "px-3 py-2 border-b border-neutral-200 dark:border-neutral-800 bg-white/50 dark:bg-neutral-900/50 flex flex-col gap-1.5",
             activeTab !== "thumbnails" && "hidden"
           )}
         >
-          <button
-            type="button"
-            disabled={!isTargetSelected}
-            onClick={() => onRotatePage && onRotatePage(selectedPageIndex, -90)}
-            title={
-              isTargetSelected
-                ? "Rotate Counter-Clockwise 90°"
-                : "Select a page to rotate"
-            }
-            aria-label="Rotate Counter-Clockwise"
-            className="p-1.5 rounded-md text-neutral-600 hover:bg-neutral-200 dark:text-neutral-400 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center justify-between gap-1">
+            <button
+              type="button"
+              disabled={!isTargetSelected}
+              onClick={() => onRotatePage && onRotatePage(selectedPageIndex, -90)}
+              title={
+                isTargetSelected
+                  ? "Rotate Counter-Clockwise 90°"
+                  : "Select a page to rotate"
+              }
+              aria-label="Rotate Counter-Clockwise"
+              className="p-1.5 rounded-md text-neutral-600 hover:bg-neutral-200 dark:text-neutral-400 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
 
-          <button
-            type="button"
-            disabled={!isTargetSelected}
-            onClick={() => onRotatePage && onRotatePage(selectedPageIndex, 90)}
-            title={
-              isTargetSelected
-                ? "Rotate Clockwise 90°"
-                : "Select a page to rotate"
-            }
-            aria-label="Rotate Clockwise"
-            className="p-1.5 rounded-md text-neutral-600 hover:bg-neutral-200 dark:text-neutral-400 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <RotateCw className="w-3.5 h-3.5" />
-          </button>
+            <button
+              type="button"
+              disabled={!isTargetSelected}
+              onClick={() => onRotatePage && onRotatePage(selectedPageIndex, 90)}
+              title={
+                isTargetSelected
+                  ? "Rotate Clockwise 90°"
+                  : "Select a page to rotate"
+              }
+              aria-label="Rotate Clockwise"
+              className="p-1.5 rounded-md text-neutral-600 hover:bg-neutral-200 dark:text-neutral-400 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <RotateCw className="w-3.5 h-3.5" />
+            </button>
 
-          <button
-            type="button"
-            disabled={!isTargetSelected || selectedPageIndex <= 0}
-            onClick={() =>
-              onMovePage && onMovePage(selectedPageIndex, selectedPageIndex - 1)
-            }
-            title={
-              isTargetSelected && selectedPageIndex > 0
-                ? "Move Page Up"
-                : "Cannot move up"
-            }
-            aria-label="Move Page Up"
-            className="p-1.5 rounded-md text-neutral-600 hover:bg-neutral-200 dark:text-neutral-400 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <ArrowUp className="w-3.5 h-3.5" />
-          </button>
+            <button
+              type="button"
+              disabled={!isTargetSelected || selectedPageIndex <= 0}
+              onClick={() =>
+                onMovePage && onMovePage(selectedPageIndex, selectedPageIndex - 1)
+              }
+              title={
+                isTargetSelected && selectedPageIndex > 0
+                  ? "Move Page Up"
+                  : "Cannot move up"
+              }
+              aria-label="Move Page Up"
+              className="p-1.5 rounded-md text-neutral-600 hover:bg-neutral-200 dark:text-neutral-400 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <ArrowUp className="w-3.5 h-3.5" />
+            </button>
 
-          <button
-            type="button"
-            disabled={
-              !isTargetSelected || selectedPageIndex >= pages.length - 1
-            }
-            onClick={() =>
-              onMovePage && onMovePage(selectedPageIndex, selectedPageIndex + 1)
-            }
-            title={
-              isTargetSelected && selectedPageIndex < pages.length - 1
-                ? "Move Page Down"
-                : "Cannot move down"
-            }
-            aria-label="Move Page Down"
-            className="p-1.5 rounded-md text-neutral-600 hover:bg-neutral-200 dark:text-neutral-400 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <ArrowDown className="w-3.5 h-3.5" />
-          </button>
+            <button
+              type="button"
+              disabled={
+                !isTargetSelected || selectedPageIndex >= pages.length - 1
+              }
+              onClick={() =>
+                onMovePage && onMovePage(selectedPageIndex, selectedPageIndex + 1)
+              }
+              title={
+                isTargetSelected && selectedPageIndex < pages.length - 1
+                  ? "Move Page Down"
+                  : "Cannot move down"
+              }
+              aria-label="Move Page Down"
+              className="p-1.5 rounded-md text-neutral-600 hover:bg-neutral-200 dark:text-neutral-400 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <ArrowDown className="w-3.5 h-3.5" />
+            </button>
 
-          <button
-            type="button"
-            disabled={!isTargetSelected || pages.length <= 1}
-            onClick={() => onDeletePage && onDeletePage(selectedPageIndex)}
-            title={
-              isTargetSelected
-                ? "Delete Selected Page"
-                : "Select a page to delete"
-            }
-            aria-label="Delete Page"
-            className="p-1.5 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-          </button>
+            <button
+              type="button"
+              disabled={!isTargetSelected || pages.length <= 1}
+              onClick={() => onDeletePage && onDeletePage(selectedPageIndex)}
+              title={
+                isTargetSelected
+                  ? "Delete Selected Page"
+                  : "Select a page to delete"
+              }
+              aria-label="Delete Page"
+              className="p-1.5 rounded-md text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {(onInsertBlankPage || onDuplicatePage || onExtractPages) && (
+            <div className="flex items-center gap-1 pt-1 border-t border-neutral-100 dark:border-neutral-800/80">
+              {onInsertBlankPage && (
+                <button
+                  type="button"
+                  disabled={!hasPages}
+                  onClick={() => onInsertBlankPage(selectedPageIndex)}
+                  title="Insert blank page after current page"
+                  aria-label="Insert Blank Page"
+                  className="flex-1 inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-md text-[11px] font-medium text-neutral-600 hover:bg-neutral-200/80 dark:text-neutral-300 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <FilePlus className="w-3 h-3 shrink-0" />
+                  <span>Insert</span>
+                </button>
+              )}
+
+              {onDuplicatePage && (
+                <button
+                  type="button"
+                  disabled={!isTargetSelected}
+                  onClick={() => onDuplicatePage(selectedPageIndex)}
+                  title="Duplicate selected page"
+                  aria-label="Duplicate Page"
+                  className="flex-1 inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-md text-[11px] font-medium text-neutral-600 hover:bg-neutral-200/80 dark:text-neutral-300 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <Copy className="w-3 h-3 shrink-0" />
+                  <span>Duplicate</span>
+                </button>
+              )}
+
+              {onExtractPages && (
+                <button
+                  type="button"
+                  disabled={
+                    !hasPages ||
+                    selectedExtractionIndices.length === 0 ||
+                    isExtractingPages
+                  }
+                  onClick={() => onExtractPages(selectedExtractionIndices)}
+                  title="Extract checked pages (or active page) to a new PDF"
+                  aria-label="Extract Selected Pages"
+                  className="flex-1 inline-flex items-center justify-center gap-1 px-1.5 py-1 rounded-md text-[11px] font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 dark:text-blue-300 dark:bg-blue-950/50 dark:hover:bg-blue-900/50 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <FileOutput className="w-3 h-3 shrink-0" />
+                  <span>
+                    Extract
+                    {checkedPageUids.size > 0
+                      ? ` (${selectedExtractionIndices.length})`
+                      : ""}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Thumbnail List or Empty State (kept mounted so cached thumbnails are never discarded) */}
@@ -515,15 +610,19 @@ export function EditorSidebar({
             </div>
           ) : (
             pages.map((page, index) => {
+              const pageUid = getPageUid(page);
               const isSelected = index === selectedPageIndex;
+              const isChecked = checkedPageUids.has(pageUid);
               const isBeingDragged = draggedIndex === index;
               const isDragTarget = dragOverIndex === index;
-              const key = `${page.pageNumber}-${page.rotation}`;
-              const thumbnailSrc = thumbnails[key];
+              const isBlankPage =
+                page.sourceType === "blank" || page.pageIndex < 0;
+              const key = `${page.pageIndex}-${page.rotation}`;
+              const thumbnailSrc = isBlankPage ? undefined : thumbnails[key];
 
               return (
                 <div
-                  key={`${page.pageIndex}-${index}`}
+                  key={`${pageUid}-${index}`}
                   ref={(el) => {
                     if (el) {
                       itemRefs.current.set(index, el);
@@ -561,8 +660,27 @@ export function EditorSidebar({
                     <GripVertical className="w-3 h-3" />
                   </div>
 
+                  {/* Multi-select checkbox for Extract action */}
+                  {onExtractPages && (
+                    <input
+                      type="checkbox"
+                      aria-label={`Select page ${page.pageNumber} for extraction`}
+                      checked={isChecked}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={() => togglePageChecked(pageUid)}
+                      className="absolute top-2.5 right-2.5 z-10 h-3.5 w-3.5 rounded border-neutral-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                    />
+                  )}
+
                   <div className="w-full aspect-[3/4] bg-neutral-100 dark:bg-neutral-800 rounded-md flex items-center justify-center mb-1.5 overflow-hidden relative shadow-2xs">
-                    {thumbnailSrc ? (
+                    {isBlankPage ? (
+                      <div
+                        data-testid={`blank-thumbnail-${page.pageNumber}`}
+                        className="w-full h-full bg-white border border-neutral-200 rounded-md flex items-center justify-center text-[10px] text-neutral-400 font-medium"
+                      >
+                        Blank Page
+                      </div>
+                    ) : thumbnailSrc ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={thumbnailSrc}
@@ -578,6 +696,7 @@ export function EditorSidebar({
                   </div>
                   <span className="text-[11px] font-medium text-neutral-600 dark:text-neutral-400">
                     Page {page.pageNumber}
+                    {isBlankPage && " (Blank)"}
                     {page.rotation > 0 && ` (${page.rotation}°)`}
                   </span>
                 </div>

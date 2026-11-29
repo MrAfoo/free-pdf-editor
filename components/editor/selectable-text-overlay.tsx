@@ -6,13 +6,17 @@ import type {
   ExistingTextEdit,
   PageDimensions,
   PageRotation,
+  PageSourceType,
   PDFTextBlock,
 } from "@/types/pdf";
 import { hasStyleChanges } from "@/lib/pdf/editing-engine";
+import { matchesPageKey } from "@/lib/pdf/page-operations";
 import { copyTextToClipboard } from "@/lib/pdf/clipboard";
 
 export interface SelectableTextOverlayProps {
   active: boolean;
+  pageUid?: string;
+  pageSourceType?: PageSourceType;
   pageIndex: number;
   dimensions: PageDimensions;
   rotation: PageRotation;
@@ -177,7 +181,9 @@ export function buildSelectableLines(
   zoom: number,
   textEdits: ExistingTextEdit[] = [],
   viewportTransform?: number[] | null,
-  measureCtx?: TextMeasureContextLike | null
+  measureCtx?: TextMeasureContextLike | null,
+  pageUid?: string,
+  pageSourceType?: PageSourceType
 ): Array<{ blockId: string; spans: PositionedSelectableSpan[] }> {
   const vt =
     viewportTransform && viewportTransform.length >= 6
@@ -186,7 +192,13 @@ export function buildSelectableLines(
 
   const editsByBlockId = new Map<string, ExistingTextEdit>();
   for (const edit of textEdits) {
-    if (edit.pageIndex === pageIndex) {
+    if (
+      matchesPageKey(edit, {
+        uid: pageUid,
+        pageIndex,
+        sourceType: pageSourceType,
+      })
+    ) {
       editsByBlockId.set(edit.blockId, edit);
     }
   }
@@ -307,6 +319,8 @@ export function buildSelectableLines(
 
 export function SelectableTextOverlay({
   active,
+  pageUid,
+  pageSourceType,
   pageIndex,
   dimensions,
   rotation,
@@ -343,10 +357,24 @@ export function SelectableTextOverlay({
             rotation,
             zoom,
             textEdits,
-            viewportTransform
+            viewportTransform,
+            undefined,
+            pageUid,
+            pageSourceType
           )
         : [],
-    [active, blocks, pageIndex, dimensions, rotation, zoom, textEdits, viewportTransform]
+    [
+      active,
+      blocks,
+      pageIndex,
+      dimensions,
+      rotation,
+      zoom,
+      textEdits,
+      viewportTransform,
+      pageUid,
+      pageSourceType,
+    ]
   );
 
   const readSelectionState = React.useCallback(() => {
