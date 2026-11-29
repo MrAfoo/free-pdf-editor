@@ -29,7 +29,11 @@
 - [x] **P06 — Text selection and copy on the canvas**
   - **Date:** 2026-11-29
   - **Branch:** `p06-text-selection`
-  - **Notes:** Added `"copy"` (`Copy Text`, shortcut `C`) editor mode, `lib/pdf/clipboard.ts` (`copyTextToClipboard` with `navigator.clipboard.writeText` + `textarea`/`execCommand("copy")` fallback), `components/editor/selectable-text-overlay.tsx` (transparent viewport-transform-aligned spans across zoom and `0°/90°/180°/270°` rotation, floating `"Copy"` button on non-empty DOM selection, zero interference in `Select` mode), `"Copy line text"` button in `TextPropertiesPanel`, and `tests/unit/p06-text-selection.test.tsx` (7 tests).
+  - **Notes:** Added `"copy"` (`Copy Text`, shortcut `C`) editor mode, `lib/pdf/clipboard.ts` (`copyTextToClipboard` with `navigator.clipboard.writeText` + `textarea`/`execCommand("copy")` fallback), `components/editor/selectable-text-overlay.tsx` (transparent viewport-transform-aligned spans across zoom and `0°/90°/180°/270°` rotation with `ctx.measureText` horizontal `scaleX` stretching, floating `"Copy"` button on non-empty DOM selection, zero interference in `Select` mode), `"Copy line text"` button in `TextPropertiesPanel`, and `tests/unit/p06-text-selection.test.tsx` (8 tests). Staged `tests/corpus/GI-AIWMD affan.pdf`.
+- [x] **P07 — Export dialog with Save As**
+  - **Date:** 2026-11-29
+  - **Branch:** `p07-export-dialog`
+  - **Notes:** Added `lib/pdf/save-file.ts` (`sanitizePdfFilename`, `savePdfBytes` using `window.showSaveFilePicker` with `AbortError` silent cancel & `downloadPdfBytes` fallback + `PdfExportOptions` extension point), `components/editor/export-dialog.tsx` (Save As dialog with filename validation & summary), `components/tools/output-filename-input.tsx` wired into `/tools/merge`, `/tools/split`, and `/tools/images-to-pdf`, wired `ExportDialog` into `app/editor/page.tsx`, updated `tests/unit/editor-page.test.tsx`, and added `tests/unit/p07-export-dialog.test.tsx` (5 tests).
 
 ---
 

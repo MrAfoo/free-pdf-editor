@@ -24,7 +24,8 @@ import { Badge } from "@/components/ui/badge";
 import { StatusMessage } from "@/components/ui/status-message";
 import { type MergeInputItem } from "@/lib/pdf/tools";
 import { runMergePDFDocuments } from "@/lib/pdf/worker-client";
-import { downloadPdfBytes } from "@/lib/pdf/export-pdf";
+import { savePdfBytes, sanitizePdfFilename } from "@/lib/pdf/save-file";
+import { OutputFilenameInput } from "@/components/tools/output-filename-input";
 import { validatePdfFile } from "@/lib/validation/file-validation";
 import { formatBytes } from "@/lib/utils";
 
@@ -38,6 +39,7 @@ interface UploadedPdfItem {
 
 export default function MergePdfPage() {
   const [items, setItems] = React.useState<UploadedPdfItem[]>([]);
+  const [outputFilename, setOutputFilename] = React.useState("merged-document.pdf");
   const [isProcessing, setIsProcessing] = React.useState(false);
   const [isReadingFiles, setIsReadingFiles] = React.useState(false);
   const [statusNotice, setStatusNotice] = React.useState<{
@@ -150,6 +152,15 @@ export default function MergePdfPage() {
       return;
     }
 
+    const sanitizedName = sanitizePdfFilename(outputFilename);
+    if (!sanitizedName.valid) {
+      setStatusNotice({
+        type: "warning",
+        message: sanitizedName.error || "Please provide a valid output filename.",
+      });
+      return;
+    }
+
     setIsProcessing(true);
     setStatusNotice(null);
 
@@ -162,11 +173,14 @@ export default function MergePdfPage() {
       const mergedBytes = await runMergePDFDocuments(mergePayload);
       const totalPages = items.reduce((acc, curr) => acc + curr.pageCount, 0);
 
-      downloadPdfBytes(mergedBytes, "merged-document.pdf");
+      const saveResult = await savePdfBytes(mergedBytes, sanitizedName.filename);
+      if (saveResult.cancelled) {
+        return;
+      }
 
       setStatusNotice({
         type: "success",
-        message: `Successfully merged ${items.length} documents (${totalPages} total pages) into "merged-document.pdf"!`,
+        message: `Successfully merged ${items.length} documents (${totalPages} total pages) into "${saveResult.filename}"!`,
       });
     } catch (err: unknown) {
       const e = err as { message?: string };
@@ -389,16 +403,29 @@ export default function MergePdfPage() {
 
             {/* Merge CTA */}
             <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-neutral-200 dark:border-neutral-800">
-              <div className="flex items-center gap-2 text-xs text-neutral-500">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>Documents are combined in memory and directly downloaded</span>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full sm:w-auto">
+                <OutputFilenameInput
+                  id="merge-output-filename"
+                  value={outputFilename}
+                  onChange={setOutputFilename}
+                  disabled={isProcessing}
+                  placeholder="merged-document.pdf"
+                />
+                <div className="flex items-center gap-2 text-xs text-neutral-500">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Combined locally in browser memory</span>
+                </div>
               </div>
 
               <Button
                 type="button"
                 variant="primary"
                 size="lg"
-                disabled={items.length < 2 || isProcessing}
+                disabled={
+                  items.length < 2 ||
+                  isProcessing ||
+                  !sanitizePdfFilename(outputFilename).valid
+                }
                 onClick={handleMerge}
                 className="w-full sm:w-auto text-sm px-6 gap-2"
               >

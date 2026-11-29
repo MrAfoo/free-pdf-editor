@@ -23,7 +23,8 @@ import { StatusMessage } from "@/components/ui/status-message";
 import { loadPDFDocument } from "@/lib/pdf/load-pdf";
 import { renderPageThumbnail } from "@/lib/pdf/render-pdf";
 import { splitOrExtractPDF, parsePageRanges } from "@/lib/pdf/tools";
-import { downloadPdfBytes } from "@/lib/pdf/export-pdf";
+import { savePdfBytes, sanitizePdfFilename } from "@/lib/pdf/save-file";
+import { OutputFilenameInput } from "@/components/tools/output-filename-input";
 import { formatBytes } from "@/lib/utils";
 import { PDFDocumentMetadata, PDFPageInfo } from "@/types/pdf";
 
@@ -38,6 +39,7 @@ export default function SplitPdfPage() {
   const [selectedIndices, setSelectedIndices] = React.useState<number[]>([]);
   const [rangeInput, setRangeInput] = React.useState<string>("");
   const [rangeError, setRangeError] = React.useState<string | null>(null);
+  const [outputFilename, setOutputFilename] = React.useState("extracted-pages.pdf");
 
   const [isLoading, setIsLoading] = React.useState(false);
   const [isExtracting, setIsExtracting] = React.useState(false);
@@ -116,6 +118,8 @@ export default function SplitPdfPage() {
       setRawBytes(loaded.rawBytes);
       setDocumentMeta(loaded.metadata);
       setPages(loaded.pages);
+      const baseName = loaded.metadata.name.replace(/\.[^/.]+$/, "");
+      setOutputFilename(`${baseName}-extracted.pdf`);
       if (loaded.warnings && loaded.warnings.length > 0) {
         setStatusNotice({
           type: "warning",
@@ -237,6 +241,15 @@ export default function SplitPdfPage() {
       return;
     }
 
+    const sanitizedName = sanitizePdfFilename(outputFilename);
+    if (!sanitizedName.valid) {
+      setStatusNotice({
+        type: "warning",
+        message: sanitizedName.error || "Please provide a valid output filename.",
+      });
+      return;
+    }
+
     setIsExtracting(true);
     setStatusNotice(null);
 
@@ -246,16 +259,16 @@ export default function SplitPdfPage() {
         pageIndices: selectedIndices,
       });
 
-      const baseName = documentMeta.name.replace(/\.[^/.]+$/, "");
-      const outputName = `${baseName}-extracted.pdf`;
-
-      downloadPdfBytes(extractedBytes, outputName);
+      const saveResult = await savePdfBytes(extractedBytes, sanitizedName.filename);
+      if (saveResult.cancelled) {
+        return;
+      }
 
       setStatusNotice({
         type: "success",
         message: `Successfully extracted ${selectedIndices.length} ${
           selectedIndices.length === 1 ? "page" : "pages"
-        } into "${outputName}"!`,
+        } into "${saveResult.filename}"!`,
       });
     } catch (err: unknown) {
       const e = err as { message?: string };
@@ -562,16 +575,29 @@ export default function SplitPdfPage() {
 
             {/* Bottom Extraction Bar */}
             <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-neutral-200 dark:border-neutral-800">
-              <div className="flex items-center gap-2 text-xs text-neutral-500">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>Extracted pages are generated locally without modifying original file</span>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full sm:w-auto">
+                <OutputFilenameInput
+                  id="split-output-filename"
+                  value={outputFilename}
+                  onChange={setOutputFilename}
+                  disabled={isExtracting}
+                  placeholder="extracted-pages.pdf"
+                />
+                <div className="flex items-center gap-2 text-xs text-neutral-500">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Extracted locally without modifying original</span>
+                </div>
               </div>
 
               <Button
                 type="button"
                 variant="primary"
                 size="lg"
-                disabled={selectedIndices.length === 0 || isExtracting}
+                disabled={
+                  selectedIndices.length === 0 ||
+                  isExtracting ||
+                  !sanitizePdfFilename(outputFilename).valid
+                }
                 onClick={handleExtract}
                 className="w-full sm:w-auto text-sm px-6 gap-2"
               >

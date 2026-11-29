@@ -274,12 +274,14 @@ describe("app/editor/page.tsx — Integration (Undo/Redo, Shortcuts, Unsaved Con
     // Export failure keeps Unsaved Changes and surfaces error message
     mockExportModifiedPDF.mockRejectedValueOnce(new Error("Stream write failed"));
     fireEvent.click(screen.getByRole("button", { name: /Export PDF/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Save PDF$/i }));
     expect(await screen.findByText("Stream write failed")).toBeTruthy();
     expect(screen.getByText("Unsaved Changes")).toBeTruthy();
 
     // Export success calls exportModifiedPDF & downloadPdfBytes, clearing Unsaved Changes
     mockExportModifiedPDF.mockResolvedValueOnce(new Uint8Array([37, 80, 68, 70]));
     fireEvent.click(screen.getByRole("button", { name: /Export PDF/i }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Save PDF$/i }));
     await waitFor(() => {
       expect(mockExportModifiedPDF).toHaveBeenCalledTimes(2);
       expect(mockDownloadPdfBytes).toHaveBeenCalledWith(

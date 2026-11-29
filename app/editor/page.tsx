@@ -13,6 +13,7 @@ import {
   EditorCanvasArea,
 } from "@/components/editor/canvas-area";
 import { ShortcutsDialog } from "@/components/editor/shortcuts-dialog";
+import { ExportDialog } from "@/components/editor/export-dialog";
 import { SearchBar } from "@/components/editor/search-bar";
 import {
   isEditableTarget,
@@ -33,7 +34,7 @@ import { GlobalDropOverlay } from "@/components/upload/global-drop-overlay";
 import { getAndClearPendingPdfFile } from "@/lib/pdf/pending-file";
 import { loadPDFDocument } from "@/lib/pdf/load-pdf";
 import { rotatePage, reorderPages, deletePage } from "@/lib/pdf/page-operations";
-import { downloadPdfBytes } from "@/lib/pdf/export-pdf";
+import { savePdfBytes, type PdfExportOptions } from "@/lib/pdf/save-file";
 import { runExportModifiedPDF } from "@/lib/pdf/worker-client";
 import {
   generateAnnotationId,
@@ -139,8 +140,9 @@ export default function EditorPage() {
     DehydratedEditorHistorySnapshot[]
   >([]);
 
-  // Unsaved changes confirmation dialog
+  // Unsaved changes confirmation dialog & Save As export dialog
   const [confirmDialogOpen, setConfirmDialogOpen] = React.useState(false);
+  const [isExportDialogOpen, setIsExportDialogOpen] = React.useState(false);
   const [pendingAction, setPendingAction] = React.useState<
     { type: "open"; file: File } | { type: "close" } | null
   >(null);
@@ -1144,11 +1146,23 @@ export default function EditorPage() {
   };
 
   /**
-   * Generates and downloads the modified PDF using pdf-lib with all annotations.
+   * Opens the Save As export dialog when a document is active.
    */
-  const handleExportPDF = async () => {
+  const handleExportPDF = () => {
+    if (!rawBytes || !document || pages.length === 0) return;
+    setIsExportDialogOpen(true);
+  };
+
+  /**
+   * Generates and saves the modified PDF using File System Access API or download fallback.
+   */
+  const handleConfirmExport = async (
+    filename: string,
+    exportOptions: PdfExportOptions
+  ) => {
     if (!rawBytes || !document || pages.length === 0) return;
 
+    void exportOptions; // Reserved extension point for P17/P18/P19 export presets
     setIsExporting(true);
     setStatusNotice(null);
 
@@ -1161,20 +1175,23 @@ export default function EditorPage() {
         imageEdits,
       });
 
-      const baseName = document.name.replace(/\.[^/.]+$/, "");
-      const exportName = `${baseName}-edited.pdf`;
+      const saveResult = await savePdfBytes(exportedBytes, filename);
+      setIsExportDialogOpen(false);
 
-      downloadPdfBytes(exportedBytes, exportName);
+      if (saveResult.cancelled) {
+        return;
+      }
 
       setHasUnsavedChanges(false);
       const hasContentEdits = textEdits.length > 0 || imageEdits.length > 0;
       setStatusNotice({
         type: "success",
-        message: `Successfully exported "${exportName}" (${pages.length} ${
+        message: `Successfully exported "${saveResult.filename}" (${pages.length} ${
           pages.length === 1 ? "page" : "pages"
         })${hasContentEdits ? " with content edits" : " with annotations"}.`,
       });
     } catch (err: unknown) {
+      setIsExportDialogOpen(false);
       const e = err as { message?: string };
       setStatusNotice({
         type: "error",
@@ -1384,6 +1401,23 @@ export default function EditorPage() {
           </Button>
         </DialogFooter>
       </Dialog>
+
+      {/* Save As Export Dialog */}
+      <ExportDialog
+        open={isExportDialogOpen}
+        onOpenChange={setIsExportDialogOpen}
+        defaultFilename={
+          document
+            ? `${document.name.replace(/\.[^/.]+$/, "")}-edited.pdf`
+            : "document-edited.pdf"
+        }
+        pageCount={pages.length}
+        pendingEditsCount={
+          annotations.length + textEdits.length + imageEdits.length
+        }
+        isExporting={isExporting}
+        onConfirmExport={handleConfirmExport}
+      />
 
       {/* Keyboard Shortcuts Reference Dialog */}
       <ShortcutsDialog

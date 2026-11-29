@@ -28,7 +28,8 @@ import {
   PageSizeOption,
   OrientationOption,
 } from "@/lib/pdf/tools";
-import { downloadPdfBytes } from "@/lib/pdf/export-pdf";
+import { savePdfBytes, sanitizePdfFilename } from "@/lib/pdf/save-file";
+import { OutputFilenameInput } from "@/components/tools/output-filename-input";
 import { formatBytes } from "@/lib/utils";
 
 interface UploadedImageItem {
@@ -43,6 +44,7 @@ interface UploadedImageItem {
 
 export default function ImagesToPdfPage() {
   const [images, setImages] = React.useState<UploadedImageItem[]>([]);
+  const [outputFilename, setOutputFilename] = React.useState("converted-images.pdf");
   const [isProcessing, setIsProcessing] = React.useState(false);
   const [isReading, setIsReading] = React.useState(false);
   const [statusNotice, setStatusNotice] = React.useState<{
@@ -188,6 +190,15 @@ export default function ImagesToPdfPage() {
       return;
     }
 
+    const sanitizedName = sanitizePdfFilename(outputFilename);
+    if (!sanitizedName.valid) {
+      setStatusNotice({
+        type: "warning",
+        message: sanitizedName.error || "Please provide a valid output filename.",
+      });
+      return;
+    }
+
     setIsProcessing(true);
     setStatusNotice(null);
 
@@ -209,13 +220,16 @@ export default function ImagesToPdfPage() {
         margin,
       });
 
-      downloadPdfBytes(pdfBytes, "converted-images.pdf");
+      const saveResult = await savePdfBytes(pdfBytes, sanitizedName.filename);
+      if (saveResult.cancelled) {
+        return;
+      }
 
       setStatusNotice({
         type: "success",
         message: `Successfully converted ${images.length} ${
           images.length === 1 ? "image" : "images"
-        } into "converted-images.pdf"!`,
+        } into "${saveResult.filename}"!`,
       });
     } catch (err: unknown) {
       const e = err as { message?: string };
@@ -521,16 +535,29 @@ export default function ImagesToPdfPage() {
 
             {/* Convert CTA */}
             <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-neutral-200 dark:border-neutral-800">
-              <div className="flex items-center gap-2 text-xs text-neutral-500">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>Conversion runs entirely in browser memory</span>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full sm:w-auto">
+                <OutputFilenameInput
+                  id="images-output-filename"
+                  value={outputFilename}
+                  onChange={setOutputFilename}
+                  disabled={isProcessing}
+                  placeholder="converted-images.pdf"
+                />
+                <div className="flex items-center gap-2 text-xs text-neutral-500">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Conversion runs locally in browser memory</span>
+                </div>
               </div>
 
               <Button
                 type="button"
                 variant="primary"
                 size="lg"
-                disabled={images.length === 0 || isProcessing}
+                disabled={
+                  images.length === 0 ||
+                  isProcessing ||
+                  !sanitizePdfFilename(outputFilename).valid
+                }
                 onClick={handleConvert}
                 className="w-full sm:w-auto text-sm px-6 gap-2"
               >
