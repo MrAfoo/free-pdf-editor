@@ -26,6 +26,10 @@
   - **Date:** 2026-11-28
   - **Branch:** `p05-outline`
   - **Notes:** Added `lib/pdf/outline.ts` (`extractPdfOutline` using `getOutline`/`getDestination`/`getPageIndex`, depth cap at 12, cycle guard, `http`/`https`/`mailto` external URL sanitization, and `resolveOutlineTargetPageIndex` mapping across reordered/deleted pages), `components/editor/outline-tree.tsx` (collapsible ARIA tree with arrow/Enter/Space keyboard navigation), and `Thumbnails | Bookmarks` tabs in `components/editor/sidebar.tsx` retaining cached thumbnails on switch. Added `tests/unit/p05-outline.test.tsx` (7 tests).
+- [x] **P06 — Text selection and copy on the canvas**
+  - **Date:** 2026-11-29
+  - **Branch:** `p06-text-selection`
+  - **Notes:** Added `"copy"` (`Copy Text`, shortcut `C`) editor mode, `lib/pdf/clipboard.ts` (`copyTextToClipboard` with `navigator.clipboard.writeText` + `textarea`/`execCommand("copy")` fallback), `components/editor/selectable-text-overlay.tsx` (transparent viewport-transform-aligned spans across zoom and `0°/90°/180°/270°` rotation, floating `"Copy"` button on non-empty DOM selection, zero interference in `Select` mode), `"Copy line text"` button in `TextPropertiesPanel`, and `tests/unit/p06-text-selection.test.tsx` (7 tests).
 
 ---
 

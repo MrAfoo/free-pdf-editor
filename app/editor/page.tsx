@@ -395,6 +395,10 @@ export default function EditorPage() {
           e.preventDefault();
           setActiveTool("hand");
           break;
+        case "tool-copy":
+          e.preventDefault();
+          setActiveTool("copy");
+          break;
         case "tool-text":
           e.preventDefault();
           setActiveTool("text");

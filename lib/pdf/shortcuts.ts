@@ -1,6 +1,7 @@
 export type EditorShortcutAction =
   | "tool-select"
   | "tool-hand"
+  | "tool-copy"
   | "tool-text"
   | "tool-draw"
   | "zoom-in"
@@ -16,6 +17,7 @@ export interface ShortcutEntry {
 export const EDITOR_SHORTCUTS_LIST: ShortcutEntry[] = [
   { keys: ["V"], description: "Select & edit PDF text, images, or overlays" },
   { keys: ["H"], description: "Hand tool (drag to pan)" },
+  { keys: ["C"], description: "Copy text selection tool" },
   { keys: ["T"], description: "Text overlay tool" },
   { keys: ["D"], description: "Freehand pen draw tool" },
   { keys: ["+", "="], description: "Zoom in" },
@@ -83,6 +85,8 @@ export function resolveEditorShortcut(
       return "tool-select";
     case "h":
       return "tool-hand";
+    case "c":
+      return "tool-copy";
     case "t":
       return "tool-text";
     case "d":

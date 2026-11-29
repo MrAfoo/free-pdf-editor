@@ -574,7 +574,9 @@ export function AnnotationLayer({
       className={`absolute inset-0 z-10 select-none overflow-hidden touch-none ${cursorClass}`}
       style={{
         pointerEvents:
-          activeTool === "hand" || activeTool === "select" ? "none" : "auto",
+          activeTool === "hand" || activeTool === "select" || activeTool === "copy"
+            ? "none"
+            : "auto",
       }}
     >
       {/* Informative Disclaimer Badge */}

@@ -30,6 +30,7 @@ export interface PDFDocumentMetadata {
 export type EditorTool =
   | "select"
   | "hand"
+  | "copy"
   | "text"
   | "image"
   | "draw"

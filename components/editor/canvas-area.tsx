@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import {
   FileText,
   ShieldCheck,
@@ -47,6 +47,7 @@ import { AnnotationLayer } from "@/components/editor/annotation-layer";
 import { ImageLayer } from "@/components/editor/image-layer";
 import { ImagePropertiesPanel } from "@/components/editor/image-properties-panel";
 import { SearchHighlightLayer } from "@/components/editor/search-highlight-layer";
+import { SelectableTextOverlay } from "@/components/editor/selectable-text-overlay";
 import type { PdfSearchMatch } from "@/lib/pdf/search";
 import { TextLayer } from "@/components/editor/text-layer";
 import { TextPropertiesPanel } from "@/components/editor/text-properties-panel";
@@ -227,6 +228,7 @@ export function EditorCanvasArea({
 
   const [openEditTrigger, setOpenEditTrigger] = React.useState(0);
   const [openStyleTrigger, setOpenStyleTrigger] = React.useState(0);
+  const [currentPageProxy, setCurrentPageProxy] = React.useState<PDFPageProxy | null>(null);
   const [pageTextBlocks, setPageTextBlocks] = React.useState<PDFTextBlock[]>([]);
   const [pageImages, setPageImages] = React.useState<PDFImageItem[]>([]);
   const [capabilitiesByBlockId, setCapabilitiesByBlockId] = React.useState<
@@ -324,6 +326,25 @@ export function EditorCanvasArea({
     effectiveFitMode,
   ]);
 
+  const selectableViewportTransform = React.useMemo(() => {
+    if (
+      !currentPage ||
+      !currentPageProxy ||
+      typeof currentPageProxy.getViewport !== "function"
+    ) {
+      return null;
+    }
+    try {
+      const vp = currentPageProxy.getViewport({
+        scale: zoom,
+        rotation: currentPage.rotation,
+      });
+      return Array.isArray(vp?.transform) ? vp.transform : null;
+    } catch {
+      return null;
+    }
+  }, [currentPageProxy, currentPage, zoom]);
+
   const handlePanPointerDown = (e: React.PointerEvent<HTMLElement>) => {
     if (activeTool !== "hand" || !containerRef.current) return;
     // Allow native touch gestures to scroll naturally on touch devices
@@ -391,6 +412,7 @@ export function EditorCanvasArea({
     const fetchPageContent = async () => {
       if (!pdfDocProxy || !currentPage) {
         if (isMounted) {
+          setCurrentPageProxy(null);
           setPageTextBlocks([]);
           setPageImages([]);
           setCapabilitiesByBlockId({});
@@ -402,6 +424,7 @@ export function EditorCanvasArea({
         const pageProxy = await pdfDocProxy.getPage(currentPage.pageNumber);
         const result = await extractPageText(pageProxy, currentPage.pageIndex);
         if (!isMounted) return;
+        setCurrentPageProxy(pageProxy);
         setPageTextBlocks(result.blocks);
 
         if (rawBytes && rawBytes.byteLength > 0) {
@@ -741,7 +764,9 @@ export function EditorCanvasArea({
         scrollbarGutter: "stable",
         touchAction: activeTool === "hand" ? "pan-x pan-y" : undefined,
       }}
-      className={`flex-1 overflow-auto bg-neutral-200/70 dark:bg-neutral-950 p-4 sm:p-8 flex flex-col items-center relative select-none ${
+      className={`flex-1 overflow-auto bg-neutral-200/70 dark:bg-neutral-950 p-4 sm:p-8 flex flex-col items-center relative ${
+        activeTool === "copy" ? "select-text" : "select-none"
+      } ${
         activeTool === "hand"
           ? isPanning
             ? "cursor-grabbing"
@@ -937,6 +962,20 @@ export function EditorCanvasArea({
               setOpenEditTrigger(0);
               setOpenStyleTrigger((n) => n + 1);
             }}
+          />
+        )}
+
+        {/* Selectable Text Overlay (Copy Text mode: native drag-select & Copy button) */}
+        {currentPage && (
+          <SelectableTextOverlay
+            active={activeTool === "copy"}
+            pageIndex={currentPage.pageIndex}
+            dimensions={currentPage.dimensions}
+            rotation={currentPage.rotation}
+            zoom={zoom}
+            blocks={pageTextBlocks}
+            textEdits={textEdits}
+            viewportTransform={selectableViewportTransform}
           />
         )}
 

@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   MousePointer,
   Hand,
+  Copy,
   Type,
   Image as ImageIcon,
   PenTool,
@@ -89,6 +90,12 @@ export function EditorToolbar({
       label: "Pan Hand",
       icon: Hand,
       description: "Drag to pan the document (H)",
+    },
+    {
+      id: "copy",
+      label: "Copy Text",
+      icon: Copy,
+      description: "Drag-select words to copy (C)",
     },
     {
       id: "text",

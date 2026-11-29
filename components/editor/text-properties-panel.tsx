@@ -13,6 +13,7 @@ import {
   AlertTriangle,
   RotateCcw,
   Sparkles,
+  Copy,
 } from "lucide-react";
 import {
   ExistingTextEdit,
@@ -25,6 +26,7 @@ import {
   validateReplacementForCapability,
 } from "@/lib/pdf/editing-engine";
 import { recommendSubstituteFont } from "@/lib/pdf/font-manager";
+import { copyTextToClipboard } from "@/lib/pdf/clipboard";
 import { normalizeFontFamily } from "@/lib/pdf/text-bounds";
 import { TypographyToolbar } from "@/components/editor/typography-toolbar";
 
@@ -117,6 +119,29 @@ function TextPropertiesPanelContent({
   );
   const [draftX, setDraftX] = React.useState<string>(String(Math.round(currentX)));
   const [draftY, setDraftY] = React.useState<string>(String(Math.round(currentY)));
+  const [copiedLine, setCopiedLine] = React.useState<boolean>(false);
+  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyLineText = async () => {
+    const ok = await copyTextToClipboard(currentText);
+    if (ok) {
+      setCopiedLine(true);
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedLine(false);
+      }, 1500);
+    }
+  };
 
   const isModified = Boolean(
     activeEdit &&
@@ -639,6 +664,26 @@ function TextPropertiesPanelContent({
               <span className="text-[9px] px-1 py-0.2 bg-neutral-200 dark:bg-neutral-700 rounded-sm">
                 7.3
               </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={!currentText}
+            onClick={handleCopyLineText}
+            title="Copy line text to clipboard"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-200 dark:hover:bg-neutral-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            {copiedLine ? (
+              <>
+                <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                <span>Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3 h-3" />
+                <span>Copy line text</span>
+              </>
             )}
           </button>
         </div>
