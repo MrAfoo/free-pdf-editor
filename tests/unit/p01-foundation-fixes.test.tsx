@@ -125,21 +125,21 @@ describe("P01 — Fit Calculation, Page Jump, Hand Pan, Shortcuts, Dialog Trap &
     fireEvent.submit(jumpInput.closest("form")!);
     expect(onPageChange).toHaveBeenCalledWith(1);
 
-    // Drag-to-pan scrolls main container on mouse pointermove, while preserving pan-x pan-y touchAction
-    const main = screen.getByRole("main");
-    expect(main.style.touchAction).toBe("pan-x pan-y");
-    main.scrollLeft = 100;
-    main.scrollTop = 200;
+    // Drag-to-pan scrolls the PDF viewport and preserves native touch panning.
+    const view = screen.getByRole("region", { name: "PDF view" });
+    expect(view.style.touchAction).toBe("pan-x pan-y");
+    view.scrollLeft = 100;
+    view.scrollTop = 200;
 
-    fireEvent.pointerDown(main, {
+    fireEvent.pointerDown(view, {
       button: 0,
       pointerType: "mouse",
       clientX: 300,
       clientY: 300,
     });
     fireEvent.pointerMove(window, { clientX: 250, clientY: 220 });
-    expect(main.scrollLeft).toBe(150);
-    expect(main.scrollTop).toBe(280);
+    expect(view.scrollLeft).toBe(150);
+    expect(view.scrollTop).toBe(280);
     fireEvent.pointerUp(window);
   });
 

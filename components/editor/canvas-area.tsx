@@ -306,15 +306,16 @@ export function EditorCanvasArea({
     let disposed = false;
 
     const applyMeasuredFit = () => {
-      if (disposed || !containerRef.current) return;
-      const rect = containerRef.current.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
+      if (disposed) return;
+      const { clientWidth, clientHeight } = el;
+      if (clientWidth <= 0 || clientHeight <= 0) return;
 
-      const paddingPx = rect.width < 640 ? 32 : 64;
+      const { paddingLeft, paddingRight } = window.getComputedStyle(el);
+      const paddingPx = (parseFloat(paddingLeft) || 0) + (parseFloat(paddingRight) || 0) + 2;
       const computed = computeFitZoom(
         effectiveFitMode,
-        rect.width,
-        rect.height,
+        clientWidth,
+        clientHeight,
         currentPage.dimensions.width,
         currentPage.dimensions.height,
         currentPage.rotation,
@@ -488,7 +489,7 @@ export function EditorCanvasArea({
     };
   }, [pdfDocProxy, rawBytes, currentPage]);
 
-  // End the text selection when leaving the page or the Select tool.
+  // End the selection when leaving the page or the Select tool.
   React.useEffect(() => {
     const pageChanged = prevPageIndexRef.current !== selectedPageIndex;
     const leftSelectTool = previousToolRef.current === "select" && activeTool !== "select";
@@ -496,7 +497,7 @@ export function EditorCanvasArea({
     previousToolRef.current = activeTool;
     if (!pageChanged && !leftSelectTool) return;
     handleSelectBlockRef.current(null);
-    if (pageChanged) handleSelectImageRef.current(null);
+    handleSelectImageRef.current(null);
     setOpenEditTrigger(0);
     setOpenStyleTrigger(0);
   }, [activeTool, selectedPageIndex]);
@@ -819,6 +820,11 @@ export function EditorCanvasArea({
         ) ?? null
       : null;
 
+  const showTextProperties =
+    activeTool === "select" && selectedTextBlock && !activeBlockEdit?.isDeleted;
+  const showImageProperties =
+    activeTool === "select" && selectedImageItem && !activeImageEdit?.isDeleted;
+
   const pendingPageStreamEditCount =
     currentPageEdits.length + currentPageImageEdits.length;
 
@@ -839,335 +845,343 @@ export function EditorCanvasArea({
   return (
     <main
       id="main-content"
-      ref={containerRef}
-      onPointerDown={handlePanPointerDown}
-      onClick={(event) => {
-        if (
-          activeTool === "select" &&
-          selectedTextBlock &&
-          (event.target === event.currentTarget || event.target === canvasRef.current)
-        ) {
-          handleSelectBlock(null);
-          setOpenEditTrigger(0);
-          setOpenStyleTrigger(0);
-        }
-      }}
-      style={{
-        scrollbarGutter: "stable",
-        touchAction: activeTool === "hand" ? "pan-x pan-y" : undefined,
-      }}
-      className={`flex-1 overflow-auto bg-neutral-200/70 dark:bg-neutral-950 p-4 sm:p-8 flex flex-col items-center relative ${
-        activeTool === "copy" ? "select-text" : "select-none"
-      } ${
-        activeTool === "hand"
-          ? isPanning
-            ? "cursor-grabbing"
-            : "cursor-grab"
-          : ""
-      }`}
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
     >
-      {/* Floating Page Navigation Bar */}
-      <div className="sticky top-2 z-20 mb-4 flex flex-col items-center gap-1">
-        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md shadow-md border border-neutral-200 dark:border-neutral-800 text-xs">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={selectedPageIndex <= 0}
-            onClick={() => {
-              setPageDraftState(null);
-              setPageJumpError(null);
-              onPageChange(selectedPageIndex - 1);
-            }}
-            aria-label="Previous Page"
-            className="h-7 w-7 p-0 rounded-full"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </Button>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              handlePageJumpCommit();
-            }}
-            className="flex items-center gap-1.5 font-medium text-neutral-700 dark:text-neutral-300 px-1"
-          >
-            <span>Page</span>
-            <input
-              type="text"
-              inputMode="numeric"
-              aria-label="Jump to page"
-              value={pageJumpValue}
-              onChange={(e) => {
-                setPageDraftState({
-                  pageNumber: currentPage.pageNumber,
-                  value: e.target.value,
-                });
-                if (pageJumpError) setPageJumpError(null);
-              }}
-              onBlur={handlePageJumpCommit}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.stopPropagation();
-                  setPageDraftState(null);
-                  setPageJumpError(null);
-                  (e.currentTarget as HTMLInputElement).blur();
-                }
-              }}
-              className={`w-11 text-center font-mono text-xs px-1 py-0.5 rounded-md border bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-1 ${
-                pageJumpError
-                  ? "border-red-500 focus:ring-red-500"
-                  : "border-neutral-300 dark:border-neutral-700 focus:ring-blue-500"
-              }`}
-            />
-            <span>of {pages.length}</span>
-          </form>
-
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            disabled={selectedPageIndex >= pages.length - 1}
-            onClick={() => {
-              setPageDraftState(null);
-              setPageJumpError(null);
-              onPageChange(selectedPageIndex + 1);
-            }}
-            aria-label="Next Page"
-            className="h-7 w-7 p-0 rounded-full"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </Button>
-        </div>
-
-        {pageJumpError && (
-          <div
-            role="alert"
-            className="px-2.5 py-0.5 rounded-md bg-red-600 text-white text-[11px] font-medium shadow-sm"
-          >
-            {pageJumpError}
-          </div>
-        )}
-      </div>
-
-      {/* Render Error */}
-      {renderError && (
-        <div className="mb-4 flex items-center gap-2 p-3 text-xs text-red-700 bg-red-50 dark:bg-red-950/40 rounded-xl border border-red-200 dark:border-red-900">
-          <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
-          <span>{renderError}</span>
-        </div>
-      )}
-
-      {currentPageFields.length > 0 && onFormFieldChange && (
-        <FormFieldsPanel
-          fields={currentPageFields}
-          edits={formEdits}
-          onChange={onFormFieldChange}
-        />
-      )}
-
-      {/* Document Page Canvas Container with Interactive Text & Annotation Layers */}
-      <div className="relative shadow-2xl bg-white dark:bg-neutral-900 rounded-xs border border-neutral-300 dark:border-neutral-800 transition-all duration-75">
-        {/* Loading Spinner */}
-        {isRendering && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-white/60 dark:bg-neutral-950/60 backdrop-blur-2xs rounded-xs pointer-events-none">
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white dark:bg-neutral-900 shadow-md border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300">
-              <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-              <span>Rendering page...</span>
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <div
+          ref={containerRef}
+          role="region"
+          aria-label="PDF view"
+          tabIndex={0}
+          onPointerDown={handlePanPointerDown}
+          onClick={(event) => {
+            if (
+              activeTool === "select" &&
+              (event.target === event.currentTarget || event.target === canvasRef.current)
+            ) {
+              if (selectedTextBlock) {
+                handleSelectBlock(null);
+                setOpenEditTrigger(0);
+                setOpenStyleTrigger(0);
+              }
+              if (selectedImageItem) handleSelectImage(null);
+            }
+          }}
+          style={{
+            scrollbarGutter: "stable",
+            touchAction: activeTool === "hand" ? "pan-x pan-y" : undefined,
+          }}
+          className={`relative flex min-h-0 min-w-0 flex-1 flex-col items-center-safe overflow-auto bg-neutral-200/70 p-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-blue-600 sm:p-8 dark:bg-neutral-950 ${
+            activeTool === "copy" ? "select-text" : "select-none"
+          } ${
+            activeTool === "hand" ? (isPanning ? "cursor-grabbing" : "cursor-grab") : ""
+          }`}
+        >
+          {/* Render Error */}
+          {renderError && (
+            <div className="mb-4 flex items-center gap-2 p-3 text-xs text-red-700 bg-red-50 dark:bg-red-950/40 rounded-xl border border-red-200 dark:border-red-900">
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+              <span>{renderError}</span>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* PDF Render Canvas */}
-        <canvas
-          ref={canvasRef}
-          className="block max-w-none shadow-sm rounded-xs"
-          role="img"
-          aria-label={`PDF page ${currentPage.pageNumber}`}
-        />
+          {currentPageFields.length > 0 && onFormFieldChange && (
+            <FormFieldsPanel
+              fields={currentPageFields}
+              edits={formEdits}
+              onChange={onFormFieldChange}
+            />
+          )}
 
-        {/* Document Text Search Highlight Layer */}
-        {currentPage && currentPage.sourceType !== "blank" && currentPage.pageIndex >= 0 && (
-          <SearchHighlightLayer
-            matches={searchMatches.filter(
-              (m) => m.pageIndex === currentPage.pageIndex
+          {/* Document Page Canvas Container with Interactive Text & Annotation Layers */}
+          <div className="relative shrink-0 shadow-2xl bg-white dark:bg-neutral-900 rounded-xs border border-neutral-300 dark:border-neutral-800 transition-all duration-75">
+            {/* Loading Spinner */}
+            {isRendering && (
+              <div className="absolute inset-0 z-30 flex items-center justify-center bg-white/60 dark:bg-neutral-950/60 backdrop-blur-2xs rounded-xs pointer-events-none">
+                <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-white dark:bg-neutral-900 shadow-md border border-neutral-200 dark:border-neutral-800 text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                  <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+                  <span>Rendering page...</span>
+                </div>
+              </div>
             )}
-            activeMatchId={activeSearchMatchId}
-            dimensions={currentPage.dimensions}
-            rotation={currentPage.rotation}
-            zoom={zoom}
-          />
-        )}
 
-        {/* Existing PDF Embedded Image Detection & Editing Layer */}
-        {currentPage && (
-          <ImageLayer
-            pageUid={getPageUid(currentPage)}
-            pageSourceType={currentPage.sourceType}
-            pageIndex={currentPage.pageIndex}
-            rotation={currentPage.rotation}
-            dimensions={currentPage.dimensions}
-            zoom={zoom}
-            activeTool={activeTool}
-            images={pageImages}
-            imageEdits={imageEdits}
-            selectedImageId={selectedImageItem?.id || null}
-            onSelectImage={(img) => {
-              handleSelectImage(img);
-              if (img) {
-                handleSelectBlock(null);
-                onSelectAnnotation(null);
-                setOpenEditTrigger(0);
-                setOpenStyleTrigger(0);
-              }
-            }}
-            onMoveOrResizeImage={onMoveOrResizeImage}
-            onRequestReplaceImage={onRequestReplaceImage}
-            onDeleteImage={onDeleteExistingImage}
-          />
-        )}
+            {/* PDF Render Canvas */}
+            <canvas
+              ref={canvasRef}
+              className="block max-w-none shadow-sm rounded-xs"
+              role="img"
+              aria-label={`PDF page ${currentPage.pageNumber}`}
+            />
 
-        {/* Existing PDF Text Detection & Editing Layer (Phase 7.1 & 7.2) */}
-        {currentPage && (
-          <TextLayer
-            pageUid={getPageUid(currentPage)}
-            pageSourceType={currentPage.sourceType}
-            pageIndex={currentPage.pageIndex}
-            rotation={currentPage.rotation}
-            dimensions={currentPage.dimensions}
-            zoom={zoom}
-            activeTool={activeTool}
-            blocks={pageTextBlocks}
-            selectedBlockId={selectedTextBlock?.id || null}
-            onSelectBlock={(block) => {
-              handleSelectBlock(block);
-              setOpenEditTrigger(0);
-              setOpenStyleTrigger(0);
-              if (block) {
-                handleSelectImage(null);
-                onSelectAnnotation(null);
-              }
-            }}
-            textEdits={textEdits}
-            capabilitiesByBlockId={capabilitiesByBlockId}
-            onMoveTextBlock={onMoveTextBlock}
-            onDeleteTextBlock={onDeleteTextBlock}
-            onRequestEditBlock={(block) => {
-              handleSelectBlock(block);
-              handleSelectImage(null);
-              onSelectAnnotation(null);
-              setOpenStyleTrigger(0);
-              setOpenEditTrigger((n) => n + 1);
-            }}
-            onRequestStyleBlock={(block) => {
-              handleSelectBlock(block);
-              handleSelectImage(null);
-              onSelectAnnotation(null);
-              setOpenEditTrigger(0);
-              setOpenStyleTrigger((n) => n + 1);
-            }}
-          />
-        )}
+            {/* Document Text Search Highlight Layer */}
+            {currentPage && currentPage.sourceType !== "blank" && currentPage.pageIndex >= 0 && (
+              <SearchHighlightLayer
+                matches={searchMatches.filter(
+                  (m) => m.pageIndex === currentPage.pageIndex
+                )}
+                activeMatchId={activeSearchMatchId}
+                dimensions={currentPage.dimensions}
+                rotation={currentPage.rotation}
+                zoom={zoom}
+              />
+            )}
 
-        {/* Selectable Text Overlay (Copy Text mode: native drag-select & Copy button) */}
-        {currentPage && (
-          <SelectableTextOverlay
-            active={activeTool === "copy"}
-            pageUid={getPageUid(currentPage)}
-            pageSourceType={currentPage.sourceType}
-            pageIndex={currentPage.pageIndex}
-            dimensions={currentPage.dimensions}
-            rotation={currentPage.rotation}
-            zoom={zoom}
-            blocks={pageTextBlocks}
-            textEdits={textEdits}
-            viewportTransform={selectableViewportTransform}
-          />
-        )}
+            {/* Existing PDF Embedded Image Detection & Editing Layer */}
+            {currentPage && (
+              <ImageLayer
+                pageUid={getPageUid(currentPage)}
+                pageSourceType={currentPage.sourceType}
+                pageIndex={currentPage.pageIndex}
+                rotation={currentPage.rotation}
+                dimensions={currentPage.dimensions}
+                zoom={zoom}
+                activeTool={activeTool}
+                images={pageImages}
+                imageEdits={imageEdits}
+                selectedImageId={selectedImageItem?.id || null}
+                onSelectImage={(img) => {
+                  handleSelectImage(img);
+                  if (img) {
+                    handleSelectBlock(null);
+                    onSelectAnnotation(null);
+                    setOpenEditTrigger(0);
+                    setOpenStyleTrigger(0);
+                  }
+                }}
+                onMoveOrResizeImage={onMoveOrResizeImage}
+                onRequestReplaceImage={onRequestReplaceImage}
+                onDeleteImage={onDeleteExistingImage}
+              />
+            )}
 
-        {/* Interactive Annotation Overlay Layer */}
-        {currentPage && (
-          <AnnotationLayer
-            pageUid={getPageUid(currentPage)}
-            pageSourceType={currentPage.sourceType}
-            pageIndex={currentPage.pageIndex}
-            rotation={currentPage.rotation}
-            dimensions={currentPage.dimensions}
-            zoom={zoom}
-            activeTool={activeTool}
-            toolSettings={toolSettings}
-            annotations={annotations}
-            selectedAnnotationId={selectedAnnotationId}
-            onSelectAnnotation={(id) => {
-              onSelectAnnotation(id);
-              if (id) {
-                handleSelectBlock(null);
-                handleSelectImage(null);
-                setOpenEditTrigger(0);
-                setOpenStyleTrigger(0);
-              }
-            }}
-            onAddAnnotation={onAddAnnotation}
-            onUpdateAnnotation={onUpdateAnnotation}
-            onDeleteAnnotation={onDeleteAnnotation}
-            imageInputRef={imageInputRef}
-          />
+            {/* Existing PDF Text Detection & Editing Layer (Phase 7.1 & 7.2) */}
+            {currentPage && (
+              <TextLayer
+                pageUid={getPageUid(currentPage)}
+                pageSourceType={currentPage.sourceType}
+                pageIndex={currentPage.pageIndex}
+                rotation={currentPage.rotation}
+                dimensions={currentPage.dimensions}
+                zoom={zoom}
+                activeTool={activeTool}
+                blocks={pageTextBlocks}
+                selectedBlockId={selectedTextBlock?.id || null}
+                onSelectBlock={(block) => {
+                  handleSelectBlock(block);
+                  setOpenEditTrigger(0);
+                  setOpenStyleTrigger(0);
+                  if (block) {
+                    handleSelectImage(null);
+                    onSelectAnnotation(null);
+                  }
+                }}
+                textEdits={textEdits}
+                capabilitiesByBlockId={capabilitiesByBlockId}
+                onMoveTextBlock={onMoveTextBlock}
+                onDeleteTextBlock={onDeleteTextBlock}
+                onRequestEditBlock={(block) => {
+                  handleSelectBlock(block);
+                  handleSelectImage(null);
+                  onSelectAnnotation(null);
+                  setOpenStyleTrigger(0);
+                  setOpenEditTrigger((n) => n + 1);
+                }}
+                onRequestStyleBlock={(block) => {
+                  handleSelectBlock(block);
+                  handleSelectImage(null);
+                  onSelectAnnotation(null);
+                  setOpenEditTrigger(0);
+                  setOpenStyleTrigger((n) => n + 1);
+                }}
+              />
+            )}
+
+            {/* Selectable Text Overlay (Copy Text mode: native drag-select & Copy button) */}
+            {currentPage && (
+              <SelectableTextOverlay
+                active={activeTool === "copy"}
+                pageUid={getPageUid(currentPage)}
+                pageSourceType={currentPage.sourceType}
+                pageIndex={currentPage.pageIndex}
+                dimensions={currentPage.dimensions}
+                rotation={currentPage.rotation}
+                zoom={zoom}
+                blocks={pageTextBlocks}
+                textEdits={textEdits}
+                viewportTransform={selectableViewportTransform}
+              />
+            )}
+
+            {/* Interactive Annotation Overlay Layer */}
+            {currentPage && (
+              <AnnotationLayer
+                pageUid={getPageUid(currentPage)}
+                pageSourceType={currentPage.sourceType}
+                pageIndex={currentPage.pageIndex}
+                rotation={currentPage.rotation}
+                dimensions={currentPage.dimensions}
+                zoom={zoom}
+                activeTool={activeTool}
+                toolSettings={toolSettings}
+                annotations={annotations}
+                selectedAnnotationId={selectedAnnotationId}
+                onSelectAnnotation={(id) => {
+                  onSelectAnnotation(id);
+                  if (id) {
+                    handleSelectBlock(null);
+                    handleSelectImage(null);
+                    setOpenEditTrigger(0);
+                    setOpenStyleTrigger(0);
+                  }
+                }}
+                onAddAnnotation={onAddAnnotation}
+                onUpdateAnnotation={onUpdateAnnotation}
+                onDeleteAnnotation={onDeleteAnnotation}
+                imageInputRef={imageInputRef}
+              />
+            )}
+          </div>
+        </div>
+
+        {(showTextProperties || showImageProperties) && (
+          <aside
+            aria-label="Editing properties"
+            className="max-h-[min(28dvh,16rem)] shrink-0 overflow-auto overscroll-contain border-t border-neutral-200 bg-neutral-50 p-2 lg:max-h-none lg:w-[clamp(18rem,33%,24rem)] lg:border-t-0 lg:border-l lg:p-3 dark:border-neutral-800 dark:bg-neutral-950"
+          >
+            {showTextProperties && (
+              <TextPropertiesPanel
+                selectedBlock={selectedTextBlock}
+                onDeselect={() => {
+                  handleSelectBlock(null);
+                  setOpenEditTrigger(0);
+                  setOpenStyleTrigger(0);
+                }}
+                activeEdit={activeBlockEdit}
+                capability={capabilitiesByBlockId[selectedTextBlock.id] ?? null}
+                openEditTrigger={openEditTrigger}
+                openStyleTrigger={openStyleTrigger}
+                onEditText={onEditTextBlock}
+                onDeleteBlock={onDeleteTextBlock}
+                onMoveBlock={onMoveTextBlock}
+                onStyleBlock={onStyleTextBlock}
+                onRevertBlock={onRevertTextBlock}
+                className="shadow-none"
+              />
+            )}
+
+            {showImageProperties && (
+              <ImagePropertiesPanel
+                selectedImage={selectedImageItem}
+                onDeselect={() => handleSelectImage(null)}
+                activeEdit={activeImageEdit}
+                onMoveOrResize={onMoveOrResizeImage}
+                onToggleAspectLock={onToggleImageAspectLock}
+                onRequestReplace={onRequestReplaceImage}
+                onDelete={onDeleteExistingImage}
+                onRevert={onRevertExistingImage}
+                className="shadow-none"
+              />
+            )}
+          </aside>
         )}
       </div>
 
-      {/* Selected Text Properties & Editing Panel (Phase 7.1 & 7.2) */}
-      {activeTool === "select" && selectedTextBlock && !activeBlockEdit?.isDeleted && (
-        <div className="sticky bottom-2 sm:bottom-4 z-30 mt-3 sm:mt-4 w-full max-w-2xl px-1.5 sm:px-2">
-          <TextPropertiesPanel
-            selectedBlock={selectedTextBlock}
-            onDeselect={() => {
-              handleSelectBlock(null);
-              setOpenEditTrigger(0);
-              setOpenStyleTrigger(0);
-            }}
-            activeEdit={activeBlockEdit}
-            capability={capabilitiesByBlockId[selectedTextBlock.id] ?? null}
-            openEditTrigger={openEditTrigger}
-            openStyleTrigger={openStyleTrigger}
-            onEditText={onEditTextBlock}
-            onDeleteBlock={onDeleteTextBlock}
-            onMoveBlock={onMoveTextBlock}
-            onStyleBlock={onStyleTextBlock}
-            onRevertBlock={onRevertTextBlock}
-            className="shadow-2xl max-h-[32vh] sm:max-h-[45vh] overflow-y-auto"
-          />
+      <footer className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 border-t border-neutral-200 bg-white px-2 sm:px-4 dark:border-neutral-800 dark:bg-neutral-900">
+        <div className="flex min-w-0 items-center gap-2 py-1 text-xs text-neutral-600 dark:text-neutral-300">
+          <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            Page {currentPage.pageNumber} ({Math.round(currentPage.dimensions.width)} ×{" "}
+            {Math.round(currentPage.dimensions.height)} pt)
+            {currentPage.rotation > 0 && ` • Rotated ${currentPage.rotation}°`}
+            {pendingPageStreamEditCount > 0 &&
+              ` • ${pendingPageStreamEditCount} stream ${
+                pendingPageStreamEditCount === 1 ? "edit" : "edits"
+              } pending`}
+          </span>
         </div>
-      )}
+        <nav aria-label="PDF page navigation" className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-2">
+          <div className="flex items-center gap-1 text-xs">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={selectedPageIndex <= 0}
+              onClick={() => {
+                setPageDraftState(null);
+                setPageJumpError(null);
+                onPageChange(selectedPageIndex - 1);
+              }}
+              aria-label="Previous Page"
+              className="size-11 shrink-0 p-0"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </Button>
 
-      {/* Selected Existing PDF Image Properties Panel */}
-      {selectedImageItem && !activeImageEdit?.isDeleted && (
-        <div className="sticky bottom-2 sm:bottom-4 z-30 mt-3 sm:mt-4 w-full max-w-2xl px-1.5 sm:px-2">
-          <ImagePropertiesPanel
-            selectedImage={selectedImageItem}
-            onDeselect={() => handleSelectImage(null)}
-            activeEdit={activeImageEdit}
-            onMoveOrResize={onMoveOrResizeImage}
-            onToggleAspectLock={onToggleImageAspectLock}
-            onRequestReplace={onRequestReplaceImage}
-            onDelete={onDeleteExistingImage}
-            onRevert={onRevertExistingImage}
-            className="shadow-2xl max-h-[32vh] sm:max-h-[45vh] overflow-y-auto"
-          />
-        </div>
-      )}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handlePageJumpCommit();
+              }}
+              className="flex items-center gap-1.5 font-medium text-neutral-700 dark:text-neutral-300 px-1"
+            >
+              <span>Page</span>
+              <input
+                type="text"
+                inputMode="numeric"
+                aria-label="Jump to page"
+                value={pageJumpValue}
+                onChange={(e) => {
+                  setPageDraftState({
+                    pageNumber: currentPage.pageNumber,
+                    value: e.target.value,
+                  });
+                  if (pageJumpError) setPageJumpError(null);
+                }}
+                onBlur={handlePageJumpCommit}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.stopPropagation();
+                    setPageDraftState(null);
+                    setPageJumpError(null);
+                    (e.currentTarget as HTMLInputElement).blur();
+                  }
+                }}
+                className={`h-8 w-11 text-center font-mono text-xs px-1 py-0.5 rounded-md border bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-1 ${
+                  pageJumpError
+                    ? "border-red-500 focus:ring-red-500"
+                    : "border-neutral-300 dark:border-neutral-700 focus:ring-blue-500"
+                }`}
+              />
+              <span>of {pages.length}</span>
+            </form>
 
-      <div className="mt-4 text-[11px] text-neutral-500 flex items-center gap-2">
-        <FileText className="w-3.5 h-3.5" />
-        <span>
-          Page {currentPage.pageNumber} ({Math.round(currentPage.dimensions.width)} ×{" "}
-          {Math.round(currentPage.dimensions.height)} pt)
-          {currentPage.rotation > 0 && ` • Rotated ${currentPage.rotation}°`}
-          {pendingPageStreamEditCount > 0 &&
-            ` • ${pendingPageStreamEditCount} stream ${
-              pendingPageStreamEditCount === 1 ? "edit" : "edits"
-            } pending`}
-        </span>
-      </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={selectedPageIndex >= pages.length - 1}
+              onClick={() => {
+                setPageDraftState(null);
+                setPageJumpError(null);
+                onPageChange(selectedPageIndex + 1);
+              }}
+              aria-label="Next Page"
+              className="size-11 shrink-0 p-0"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </Button>
+          </div>
+
+          {pageJumpError && (
+            <div
+              role="alert"
+              className="px-2.5 py-0.5 rounded-md bg-red-600 text-white text-[11px] font-medium shadow-sm"
+            >
+              {pageJumpError}
+            </div>
+          )}
+        </nav>
+      </footer>
     </main>
   );
 }

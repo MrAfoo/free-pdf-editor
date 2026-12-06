@@ -69,6 +69,7 @@ export function ImageLayer({
   onRequestReplaceImage,
   onDeleteImage,
 }: ImageLayerProps) {
+  const isSelectMode = activeTool === "select";
   const dragSessionRef = React.useRef<ImageDragSession | null>(null);
   const suppressNextClickRef = React.useRef<boolean>(false);
   const [draggingImageId, setDraggingImageId] = React.useState<string | null>(null);
@@ -106,7 +107,7 @@ export function ImageLayer({
   // Keyboard shortcuts for selected existing image: Esc deselect, Del/Backspace delete
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (!selectedImageId) return;
+      if (!isSelectMode || !selectedImageId) return;
 
       if (
         e.target instanceof HTMLInputElement ||
@@ -130,7 +131,7 @@ export function ImageLayer({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [selectedImageId, images, onSelectImage, onDeleteImage]);
+  }, [isSelectMode, selectedImageId, images, onSelectImage, onDeleteImage]);
 
   // Global drag/resize lifecycle
   React.useEffect(() => {
@@ -231,8 +232,6 @@ export function ImageLayer({
     };
   }, [onMoveOrResizeImage, transformOpts]);
 
-  const isSelectMode = activeTool === "select";
-
   if (images.length === 0) {
     return null;
   }
@@ -259,7 +258,7 @@ export function ImageLayer({
           return null;
         }
 
-        const isSelected = selectedImageId === img.id;
+        const isSelected = isSelectMode && selectedImageId === img.id;
         const screenRect =
           livePreviewRect?.imageId === img.id
             ? livePreviewRect.rect
@@ -382,16 +381,16 @@ export function ImageLayer({
             }
             className={`absolute group transition-colors duration-100 ${
               isSelectMode
-                ? isSelected
+                ? isSelected && onMoveOrResizeImage
                   ? "cursor-move"
                   : "cursor-pointer"
                 : "pointer-events-none"
             } ${
               isSelected
-                ? "border-2 border-violet-600 bg-violet-500/10 shadow-sm ring-2 ring-violet-400/40 rounded-xs z-20"
-                : isModified
-                ? "border border-emerald-500/70 bg-emerald-500/5 hover:border-violet-500 hover:bg-violet-500/10 rounded-xs z-[5]"
-                : "border border-transparent hover:border-violet-400/80 hover:bg-violet-500/10 rounded-xs z-[5]"
+                ? "border border-violet-600 rounded-xs z-20"
+                : isSelectMode
+                ? "border border-transparent hover:border-violet-400/80 focus-visible:ring-2 focus-visible:ring-violet-600 rounded-xs z-[5]"
+                : ""
             }`}
           >
             {/* Interactive Corner Resize Handles & Floating Toolbar when Selected */}

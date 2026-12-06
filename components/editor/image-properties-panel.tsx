@@ -125,7 +125,7 @@ function ImagePropertiesPanelContent({
     <div
       role="region"
       aria-label="Selected PDF Image Properties"
-      className={`bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl shadow-lg p-2.5 sm:p-3.5 text-xs ${className}`}
+      className={`@container bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl shadow-lg p-2.5 sm:p-3.5 text-xs ${className}`}
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-neutral-100 dark:border-neutral-800">
@@ -170,7 +170,7 @@ function ImagePropertiesPanelContent({
       </div>
 
       {/* Metadata Summary */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 sm:gap-2 mb-2.5 sm:mb-3 text-[11px]">
+      <div className="grid grid-cols-2 @sm:grid-cols-3 gap-1.5 sm:gap-2 mb-2.5 sm:mb-3 text-[11px]">
         <div className="p-2 rounded-lg bg-neutral-50 dark:bg-neutral-950/40 border border-neutral-100 dark:border-neutral-800">
           <span className="block text-[10px] text-neutral-400 mb-0.5">
             XObject Key
@@ -199,7 +199,7 @@ function ImagePropertiesPanelContent({
 
       {/* Numeric Position & Dimensions */}
       {onMoveOrResize && (
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 items-end mb-2.5 sm:mb-3 p-2 rounded-lg bg-violet-50/50 dark:bg-violet-950/20 border border-violet-200/70 dark:border-violet-900">
+        <div className="grid grid-cols-2 @lg:grid-cols-5 gap-1.5 items-end mb-2.5 sm:mb-3 p-2 rounded-lg bg-violet-50/50 dark:bg-violet-950/20 border border-violet-200/70 dark:border-violet-900">
           <div>
             <label
               htmlFor="pdf-img-x"

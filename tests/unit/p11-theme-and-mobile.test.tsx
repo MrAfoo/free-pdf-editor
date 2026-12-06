@@ -166,20 +166,17 @@ describe("P11 Theme toggle and mobile polish", () => {
         <TextPropertiesPanel
           selectedBlock={sampleBlock}
           onDeselect={vi.fn()}
-          className="max-h-[32vh] sm:max-h-[45vh]"
         />
         <ImagePropertiesPanel
           selectedImage={sampleImage}
           onDeselect={vi.fn()}
           onMoveOrResize={vi.fn()}
-          className="max-h-[32vh] sm:max-h-[45vh]"
         />
       </>
     );
 
-    expect(container.innerHTML).toContain("max-h-[32vh] sm:max-h-[45vh]");
-    expect(container.innerHTML).toContain("grid-cols-2 sm:grid-cols-3");
-    expect(container.innerHTML).toContain("grid-cols-2 sm:grid-cols-5");
+    expect(container.innerHTML).toContain("grid-cols-2 @sm:grid-cols-3");
+    expect(container.innerHTML).toContain("grid-cols-2 @lg:grid-cols-5");
   });
 
   it("applies touch-action: none on overlay drag handles only while actively dragging or drawing", () => {

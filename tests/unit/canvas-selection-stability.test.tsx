@@ -198,6 +198,13 @@ describe("EditorCanvasArea selection stability across re-renders", () => {
     });
     expect(screen.getByTestId("selected-block-id").textContent).toBe("p0-b0");
     expect(screen.getByLabelText("Quick edit selected text")).toBeTruthy();
+    const view = screen.getByRole("region", { name: "PDF view" });
+    const properties = screen.getByRole("complementary", { name: "Editing properties" });
+    expect(properties.parentElement).toBe(view.parentElement);
+    expect(properties.contains(screen.getByRole("complementary", { name: "Selected Text Properties" }))).toBe(true);
+    const navigation = screen.getByRole("navigation", { name: "PDF page navigation" });
+    expect(navigation.closest("footer")).toBeTruthy();
+    expect(view.contains(navigation)).toBe(false);
 
     // Click existing embedded PDF image and verify selection & ImagePropertiesPanel remain open
     fireEvent.click(imgEl);
@@ -206,7 +213,7 @@ describe("EditorCanvasArea selection stability across re-renders", () => {
     });
     expect(screen.getByTestId("selected-image-id").textContent).toBe("p0-img0");
     expect(screen.getByLabelText("Replace selected PDF image")).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Selected PDF Image Properties" })).toBeTruthy();
+    expect(properties.contains(screen.getByRole("region", { name: "Selected PDF Image Properties" }))).toBe(true);
 
     // Switching pages should clear existing selections cleanly
     fireEvent.click(screen.getByText("Switch Page"));

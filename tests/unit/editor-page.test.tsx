@@ -241,6 +241,27 @@ describe("app/editor/page.tsx — Integration (Undo/Redo, Shortcuts, Unsaved Con
     expect(screen.getByText("Saved Overlay")).toBeTruthy();
   }, 30000);
 
+  it("dismisses the PDF-loaded notice after 1.5 seconds", async () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = render(<EditorPage />);
+      const file = new File(["%PDF-1.4"], "sample.pdf", { type: "application/pdf" });
+      const input = container.querySelector<HTMLInputElement>('input[accept=".pdf,application/pdf"]');
+      await act(async () => {
+        fireEvent.change(input!, { target: { files: [file] } });
+      });
+
+      const message = 'Successfully loaded "sample.pdf" (2 pages).';
+      expect(screen.getByText(message)).toBeTruthy();
+      act(() => vi.advanceTimersByTime(1499));
+      expect(screen.getByText(message)).toBeTruthy();
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.queryByText(message)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  }, 15000);
+
   it("replaces an embedded image when resetting the picker clears its live file list", async () => {
     class DecodedImage {
       naturalWidth = 60;
@@ -264,7 +285,8 @@ describe("app/editor/page.tsx — Integration (Undo/Redo, Shortcuts, Unsaved Con
     try {
       const { container } = render(<EditorPage />);
       await openSamplePdf(container);
-      fireEvent.click(screen.getByTestId("pdf-image-p0-img0"));
+      const image = screen.getByTestId("pdf-image-p0-img0");
+      fireEvent.click(image);
       fireEvent.click(screen.getByRole("button", { name: "Replace Image" }));
 
       const picker = screen.getByLabelText<HTMLInputElement>("Replacement image file");
@@ -285,6 +307,16 @@ describe("app/editor/page.tsx — Integration (Undo/Redo, Shortcuts, Unsaved Con
       expect(screen.queryByText(notice)).toBeNull();
       vi.useRealTimers();
 
+      fireEvent.click(screen.getByRole("img", { name: "PDF page 1" }));
+      expect(image.getAttribute("aria-pressed")).toBe("false");
+      expect(image.classList.contains("border-transparent")).toBe(true);
+      expect(image.classList.contains("border-emerald-500/70")).toBe(false);
+      fireEvent.click(image);
+      expect(image.getAttribute("aria-pressed")).toBe("true");
+      fireEvent.keyDown(window, { key: "h" });
+      expect(image.getAttribute("aria-pressed")).toBe("false");
+      expect(screen.queryByRole("complementary", { name: "Editing properties" })).toBeNull();
+
       fireEvent.click(screen.getByRole("button", { name: /Export PDF/i }));
       fireEvent.click(await screen.findByRole("button", { name: /^Save PDF$/i }));
       await waitFor(() => expect(mockExportModifiedPDF).toHaveBeenCalledWith(
@@ -301,7 +333,7 @@ describe("app/editor/page.tsx — Integration (Undo/Redo, Shortcuts, Unsaved Con
       vi.useRealTimers();
       vi.unstubAllGlobals();
     }
-  });
+  }, 15000);
 
   it("removes the outline from edited text when clicking blank space or changing tools", async () => {
     const { container } = render(<EditorPage />);

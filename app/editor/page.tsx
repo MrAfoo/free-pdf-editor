@@ -78,6 +78,8 @@ import {
   ToolSettings,
 } from "@/types/pdf";
 
+const SUCCESS_NOTICE_DURATION_MS = 1500;
+
 function toEmbeddableDataUrl(
   rawDataUrl: string,
   mimeType: string,
@@ -575,6 +577,7 @@ export default function EditorPage() {
           message: `Successfully loaded "${file.name}" (${loaded.metadata.pageCount} ${
             loaded.metadata.pageCount === 1 ? "page" : "pages"
           }).`,
+          dismissAfterMs: SUCCESS_NOTICE_DURATION_MS,
         });
       }
     } catch (err: unknown) {
@@ -1195,7 +1198,7 @@ export default function EditorPage() {
         setStatusNotice({
           type: "success",
           message: "Image replaced. Use Ctrl+Z to undo.",
-          dismissAfterMs: 1500,
+          dismissAfterMs: SUCCESS_NOTICE_DURATION_MS,
         });
       };
       imgEl.src = rawDataUrl;
@@ -1492,7 +1495,7 @@ export default function EditorPage() {
   });
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-white dark:bg-neutral-950">
+    <div className="flex flex-col h-dvh w-screen overflow-hidden bg-white dark:bg-neutral-950">
       {/* Hidden file input for header "Open PDF" button */}
       <input
         ref={fileInputRef}
