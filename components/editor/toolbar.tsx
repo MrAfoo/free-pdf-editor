@@ -130,6 +130,8 @@ export function EditorToolbar({
     { label: "Green", hex: "#16a34a" },
   ];
 
+  const penPalette = [...colorPalette, { label: "White", hex: "#ffffff" }];
+
   const highlightPalette = [
     { label: "Yellow", hex: "#fbbf24" },
     { label: "Green", hex: "#4ade80" },
@@ -509,12 +511,14 @@ export function EditorToolbar({
                 {/* Pen Color */}
                 <div className="flex items-center gap-1.5 shrink-0">
                   <span className="text-[11px] text-neutral-500">Color:</span>
-                  {colorPalette.map((c) => (
+                  {penPalette.map((c) => (
                     <button
                       key={c.hex}
                       type="button"
                       onClick={() => onUpdateToolSettings?.({ strokeColor: c.hex })}
                       title={c.label}
+                      aria-label={c.label}
+                      aria-pressed={toolSettings.strokeColor === c.hex}
                       className={cn(
                         "w-4 h-4 rounded-full border transition-all",
                         toolSettings.strokeColor === c.hex

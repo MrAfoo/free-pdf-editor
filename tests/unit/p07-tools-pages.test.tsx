@@ -247,4 +247,86 @@ describe("P07 — Tool Pages Full Mount Tests (/tools/merge, /tools/split, /tool
       await screen.findByText(/Successfully converted 1 image into "scans-pack\.pdf"/i)
     ).toBeTruthy();
   });
+
+  it("imports all selected files in /tools/merge and /tools/images-to-pdf even when resetting input.value clears a live FileList", async () => {
+    const mergeRender = render(<MergePdfPage />);
+    const mergeInput = mergeRender.container.querySelector(
+      'input[type="file"][accept=".pdf,application/pdf"]'
+    ) as HTMLInputElement;
+
+    const pdfs = [
+      await makeMinimalPdfFile("one.pdf"),
+      await makeMinimalPdfFile("two.pdf"),
+      await makeMinimalPdfFile("three.pdf"),
+    ];
+    let livePdfs = [...pdfs];
+    const livePdfList = {
+      get length() {
+        return livePdfs.length;
+      },
+      item: (i: number) => livePdfs[i] ?? null,
+    } as unknown as FileList;
+    Object.defineProperty(livePdfList, 0, { get: () => livePdfs[0], configurable: true });
+    Object.defineProperty(livePdfList, 1, { get: () => livePdfs[1], configurable: true });
+    Object.defineProperty(livePdfList, 2, { get: () => livePdfs[2], configurable: true });
+    Object.defineProperty(mergeInput, "files", {
+      get: () => livePdfList,
+      configurable: true,
+    });
+    Object.defineProperty(mergeInput, "value", {
+      set: (val: string) => {
+        if (val === "") livePdfs = [];
+      },
+      configurable: true,
+    });
+
+    fireEvent.change(mergeInput);
+    expect(await screen.findByText("3 documents")).toBeTruthy();
+    mergeRender.unmount();
+
+    class MockImage {
+      naturalWidth = 100;
+      naturalHeight = 80;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    globalThis.Image = MockImage as unknown as typeof Image;
+
+    const imgRender = render(<ImagesToPdfPage />);
+    const imgInput = imgRender.container.querySelector(
+      'input[type="file"][accept="image/png,image/jpeg,image/webp"]'
+    ) as HTMLInputElement;
+
+    const imgs = [
+      new File([new Uint8Array([1])], "p1.png", { type: "image/png" }),
+      new File([new Uint8Array([2])], "p2.png", { type: "image/png" }),
+      new File([new Uint8Array([3])], "p3.png", { type: "image/png" }),
+    ];
+    let liveImgs = [...imgs];
+    const liveImgList = {
+      get length() {
+        return liveImgs.length;
+      },
+      item: (i: number) => liveImgs[i] ?? null,
+    } as unknown as FileList;
+    Object.defineProperty(liveImgList, 0, { get: () => liveImgs[0], configurable: true });
+    Object.defineProperty(liveImgList, 1, { get: () => liveImgs[1], configurable: true });
+    Object.defineProperty(liveImgList, 2, { get: () => liveImgs[2], configurable: true });
+    Object.defineProperty(imgInput, "files", {
+      get: () => liveImgList,
+      configurable: true,
+    });
+    Object.defineProperty(imgInput, "value", {
+      set: (val: string) => {
+        if (val === "") liveImgs = [];
+      },
+      configurable: true,
+    });
+
+    fireEvent.change(imgInput);
+    expect(await screen.findByText("3 images")).toBeTruthy();
+  });
 });

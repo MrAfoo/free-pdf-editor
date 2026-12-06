@@ -207,6 +207,12 @@ export function applySingleTextEditToRawStream(
   const matchedIndices = new Set(matchedOps.map((o) => o.operatorIndex));
   const firstOp = matchedOps[0];
   const lastOp = matchedOps[matchedOps.length - 1];
+  // A visual line can span several BT/ET objects. Rewrite its individual
+  // text-show operators when the whole line does not belong to one object.
+  const canRewriteTextObject =
+    firstOp.btBlockIndex >= 0 &&
+    firstOp.btBlockIndex === lastOp.btBlockIndex &&
+    !location.btBlockSharedWithOtherText;
   const operators = parsed.operators;
   const patches: StreamPatch[] = [];
 
@@ -320,7 +326,7 @@ export function applySingleTextEditToRawStream(
 
   // --- DELETE ---
   if (isDeleted) {
-    if (!location.btBlockSharedWithOtherText && firstOp.btBlockIndex >= 0) {
+    if (canRewriteTextObject) {
       const startBt = operators[firstOp.btStartOpIndex];
       const endBt = operators[firstOp.btEndOpIndex];
       patches.push({
@@ -349,7 +355,7 @@ export function applySingleTextEditToRawStream(
   // --- EXTRACT TO ISOLATED q BT..ET Q IF SHARED BT..ET HAS MOVE OR STYLE CHANGE ---
   if (
     (isMoved || Boolean(fontSubstitution) || hasFontSizeOverride || hasColorOverride) &&
-    (location.btBlockSharedWithOtherText || firstOp.btBlockIndex < 0)
+    !canRewriteTextObject
   ) {
     // 1. Remove original matched ops from shared BT block without disturbing siblings
     for (const mOp of matchedOps) {
@@ -411,6 +417,20 @@ export function applySingleTextEditToRawStream(
       for (let k = 0; k < matchedOps.length; k++) {
         const frag = matchedOps[k];
         if (k > 0) {
+          const previous = matchedOps[k - 1];
+          if (
+            frag.fontKey &&
+            (frag.fontKey !== previous.fontKey || frag.fontSize !== previous.fontSize)
+          ) {
+            const size = hasFontSizeOverride && firstOp.fontSize !== 0
+              ? frag.fontSize * (targetTfSize / firstOp.fontSize)
+              : frag.fontSize;
+            lines.push(`/${frag.fontKey} ${formatPdfNumber(size)} Tf`);
+          }
+          const color = frag.stateBefore.fillColorCommand;
+          if (!hasColorOverride && color && color !== previous.stateBefore.fillColorCommand) {
+            lines.push(color);
+          }
           const fragShiftedEff: Matrix2D = [
             frag.effectiveMatrix[0],
             frag.effectiveMatrix[1],

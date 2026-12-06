@@ -78,12 +78,11 @@ export default function PrivacyPage() {
           <section className="space-y-3">
             <div className="flex items-center gap-2.5 text-base font-semibold text-neutral-900 dark:text-neutral-100">
               <Lock className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <h2>No Telemetry on Document Content</h2>
+              <h2>Site Analytics</h2>
             </div>
             <p>
-              Our application does not extract, scan, index, or log the text,
-              images, names, or metadata of your documents. No user tracking,
-              advertising trackers, or content telemetry scripts are embedded.
+              We use Vercel Web Analytics to measure site visits and page views.
+              PDF contents, filenames, and document metadata stay in your browser.
             </p>
           </section>
 

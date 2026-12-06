@@ -169,6 +169,7 @@ export interface TextEditLocation {
 
 export interface EditingCapability {
   canEditText: boolean;
+  useReplacementFontOnEdit?: boolean;
   canDelete: boolean;
   canMove: boolean;
   canStyle: boolean;

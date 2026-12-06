@@ -162,6 +162,8 @@ export function writePageContentStream(
 ): void {
   const newStream = pdfDoc.context.flateStream(mutatedRawText);
   const newStreamRef = pdfDoc.context.register(newStream);
-  page.node.set(PDFName.of("Contents"), newStreamRef);
+  // The page may already be normalized. pdf-lib appends later drawings to
+  // the Contents array without normalizing it again.
+  page.node.set(PDFName.of("Contents"), pdfDoc.context.obj([newStreamRef]));
 }
 

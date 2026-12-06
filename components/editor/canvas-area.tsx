@@ -128,7 +128,7 @@ export interface EditorCanvasAreaProps {
   selectedTextBlock?: PDFTextBlock | null;
   onSelectTextBlock?: (block: PDFTextBlock | null) => void;
   textEdits?: ExistingTextEdit[];
-  onEditTextBlock?: (block: PDFTextBlock, newText: string) => void;
+  onEditTextBlock?: (block: PDFTextBlock, newText: string, styleUpdate?: ExistingTextStyleEdit) => void;
   onDeleteTextBlock?: (block: PDFTextBlock) => void;
   onMoveTextBlock?: (block: PDFTextBlock, deltaX: number, deltaY: number) => void;
   onStyleTextBlock?: (
@@ -1060,7 +1060,7 @@ export function EditorCanvasArea({
 
       {/* Selected Text Properties & Editing Panel (Phase 7.1 & 7.2) */}
       {selectedTextBlock && !activeBlockEdit?.isDeleted && (
-        <div className="sticky bottom-4 z-30 mt-4 w-full max-w-2xl px-2">
+        <div className="sticky bottom-2 sm:bottom-4 z-30 mt-3 sm:mt-4 w-full max-w-2xl px-1.5 sm:px-2">
           <TextPropertiesPanel
             selectedBlock={selectedTextBlock}
             onDeselect={() => {
@@ -1077,14 +1077,14 @@ export function EditorCanvasArea({
             onMoveBlock={onMoveTextBlock}
             onStyleBlock={onStyleTextBlock}
             onRevertBlock={onRevertTextBlock}
-            className="shadow-2xl max-h-[45vh] overflow-y-auto"
+            className="shadow-2xl max-h-[32vh] sm:max-h-[45vh] overflow-y-auto"
           />
         </div>
       )}
 
       {/* Selected Existing PDF Image Properties Panel */}
       {selectedImageItem && !activeImageEdit?.isDeleted && (
-        <div className="sticky bottom-4 z-30 mt-4 w-full max-w-2xl px-2">
+        <div className="sticky bottom-2 sm:bottom-4 z-30 mt-3 sm:mt-4 w-full max-w-2xl px-1.5 sm:px-2">
           <ImagePropertiesPanel
             selectedImage={selectedImageItem}
             onDeselect={() => handleSelectImage(null)}
@@ -1094,7 +1094,7 @@ export function EditorCanvasArea({
             onRequestReplace={onRequestReplaceImage}
             onDelete={onDeleteExistingImage}
             onRevert={onRevertExistingImage}
-            className="shadow-2xl max-h-[45vh] overflow-y-auto"
+            className="shadow-2xl max-h-[32vh] sm:max-h-[45vh] overflow-y-auto"
           />
         </div>
       )}

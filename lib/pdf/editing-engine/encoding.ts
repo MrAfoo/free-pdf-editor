@@ -518,33 +518,33 @@ export function inspectFontsFromResources(
         byteToUnicode = new Map(WINANSI_TABLES.byteToUnicode);
         unicodeToCode = new Map(WINANSI_TABLES.unicodeToCode);
       }
+    }
 
-      // Check ToUnicode CMap (overrides or supplements tables for matching and CID lookup)
-      const toUnicodeStream = fDict.lookupMaybe(PDFName.of("ToUnicode"), PDFStream);
-      if (toUnicodeStream) {
-        try {
-          const cmapText = decodePdfStreamToLatin1(toUnicodeStream);
-          const parsed = parseToUnicodeCMap(cmapText);
-          if (parsed.byteToUnicode.size > 0) {
-            hasToUnicode = true;
-            if (parsed.isTwoByte) isTwoByteCID = true;
-            if (subtype === "Type0" || isSubset) {
-              encodingKind = "tounicode";
-              byteToUnicode = parsed.byteToUnicode;
-              unicodeToCode = parsed.unicodeToCode;
-            } else {
-              // Merge CMap entries for decoding accuracy
-              for (const [k, v] of parsed.byteToUnicode.entries()) {
-                byteToUnicode.set(k, v);
-              }
-              for (const [u, k] of parsed.unicodeToCode.entries()) {
-                if (!unicodeToCode.has(u)) unicodeToCode.set(u, k);
-              }
+    // Check ToUnicode CMap (overrides or supplements tables for matching and CID lookup)
+    const toUnicodeStream = fDict.lookupMaybe(PDFName.of("ToUnicode"), PDFStream);
+    if (toUnicodeStream) {
+      try {
+        const cmapText = decodePdfStreamToLatin1(toUnicodeStream);
+        const parsed = parseToUnicodeCMap(cmapText);
+        if (parsed.byteToUnicode.size > 0) {
+          hasToUnicode = true;
+          if (parsed.isTwoByte) isTwoByteCID = true;
+          if (subtype === "Type3" || subtype === "Type0" || isSubset) {
+            if (subtype !== "Type3") encodingKind = "tounicode";
+            byteToUnicode = parsed.byteToUnicode;
+            unicodeToCode = parsed.unicodeToCode;
+          } else {
+            // Merge CMap entries for decoding accuracy
+            for (const [k, v] of parsed.byteToUnicode.entries()) {
+              byteToUnicode.set(k, v);
+            }
+            for (const [u, k] of parsed.unicodeToCode.entries()) {
+              if (!unicodeToCode.has(u)) unicodeToCode.set(u, k);
             }
           }
-        } catch {
-          // Ignore malformed ToUnicode stream and continue safely
         }
+      } catch {
+        // Ignore malformed ToUnicode stream and continue safely
       }
     }
 

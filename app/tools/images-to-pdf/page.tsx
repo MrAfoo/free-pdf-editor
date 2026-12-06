@@ -58,13 +58,17 @@ export default function ImagesToPdfPage() {
   const [margin, setMargin] = React.useState<number>(20);
 
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const imagesRef = React.useRef<UploadedImageItem[]>([]);
+  React.useEffect(() => {
+    imagesRef.current = images;
+  }, [images]);
 
-  // Revoke preview object URLs when unmounting or clearing
+  // Revoke remaining preview object URLs only when unmounting
   React.useEffect(() => {
     return () => {
-      images.forEach((img) => URL.revokeObjectURL(img.previewUrl));
+      imagesRef.current.forEach((img) => URL.revokeObjectURL(img.previewUrl));
     };
-  }, [images]);
+  }, []);
 
   /**
    * Process selected image files
@@ -141,16 +145,21 @@ export default function ImagesToPdfPage() {
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files) {
-      handleFiles(e.target.files);
+    if (e.target.files && e.target.files.length > 0) {
+      // Snapshot File[] before resetting input value because browsers empty live FileLists in-place.
+      const selectedFiles = Array.from(e.target.files);
+      e.target.value = "";
+      void handleFiles(selectedFiles);
+      return;
     }
     e.target.value = "";
   };
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
-    if (e.dataTransfer.files) {
-      handleFiles(e.dataTransfer.files);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      const droppedFiles = Array.from(e.dataTransfer.files);
+      void handleFiles(droppedFiles);
     }
   };
 

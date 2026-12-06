@@ -258,12 +258,12 @@ export function AnnotationLayer({
       imageInputRef?.current?.click();
     } else if (activeTool === "draw") {
       // Start freehand pen stroke
-      containerRef.current?.setPointerCapture(e.pointerId);
+      containerRef.current?.setPointerCapture?.(e.pointerId);
       setIsDrawing(true);
       setCurrentStroke([screenPt]);
     } else if (activeTool === "highlight") {
       // Start drawing highlight box
-      containerRef.current?.setPointerCapture(e.pointerId);
+      containerRef.current?.setPointerCapture?.(e.pointerId);
       setIsHighlighting(true);
       setHighlightStart(screenPt);
       setHighlightCurrent(screenPt);
@@ -295,8 +295,8 @@ export function AnnotationLayer({
   const handlePointerUp = (e: React.PointerEvent) => {
     // Finalize freehand pen stroke
     if (isDrawing && activeTool === "draw") {
-      if (containerRef.current?.hasPointerCapture(e.pointerId)) {
-        containerRef.current.releasePointerCapture(e.pointerId);
+      if (containerRef.current?.hasPointerCapture?.(e.pointerId)) {
+        containerRef.current.releasePointerCapture?.(e.pointerId);
       }
       setIsDrawing(false);
 
@@ -336,8 +336,8 @@ export function AnnotationLayer({
 
     // Finalize highlight rectangle
     if (isHighlighting && activeTool === "highlight") {
-      if (containerRef.current?.hasPointerCapture(e.pointerId)) {
-        containerRef.current.releasePointerCapture(e.pointerId);
+      if (containerRef.current?.hasPointerCapture?.(e.pointerId)) {
+        containerRef.current.releasePointerCapture?.(e.pointerId);
       }
       setIsHighlighting(false);
 
@@ -583,12 +583,13 @@ export function AnnotationLayer({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      className={`absolute inset-0 z-10 select-none overflow-hidden touch-none ${cursorClass}`}
+      className={`absolute inset-0 z-10 select-none overflow-hidden ${cursorClass}`}
       style={{
         pointerEvents:
           activeTool === "hand" || activeTool === "select" || activeTool === "copy"
             ? "none"
             : "auto",
+        touchAction: isDrawing || isHighlighting || dragSession ? "none" : undefined,
       }}
     >
       {/* Informative Disclaimer Badge */}
@@ -747,9 +748,9 @@ export function AnnotationLayer({
               top: `${posY}px`,
               width: `${screenRect.width}px`,
               height: `${screenRect.height}px`,
-              touchAction: "none",
+              touchAction: dragSession?.annot.id === annot.id ? "none" : undefined,
             }}
-            className={`absolute group select-none touch-none pointer-events-auto ${
+            className={`absolute group select-none pointer-events-auto ${
               activeTool === "select"
                 ? "cursor-move"
                 : activeTool === "text" && annot.type === "text"
@@ -777,6 +778,9 @@ export function AnnotationLayer({
                     handleStartInteraction(e, annot, corner.mode)
                   }
                   onClick={(e) => e.stopPropagation()}
+                  style={{
+                    touchAction: dragSession?.annot.id === annot.id ? "none" : undefined,
+                  }}
                   className={`absolute ${corner.posClass} ${corner.cursorClass} w-3 h-3 bg-blue-600 hover:bg-blue-700 rounded-full border-2 border-white shadow-sm z-30`}
                 />
               ))}

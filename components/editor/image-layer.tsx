@@ -71,6 +71,7 @@ export function ImageLayer({
 }: ImageLayerProps) {
   const dragSessionRef = React.useRef<ImageDragSession | null>(null);
   const suppressNextClickRef = React.useRef<boolean>(false);
+  const [draggingImageId, setDraggingImageId] = React.useState<string | null>(null);
   const [livePreviewRect, setLivePreviewRect] = React.useState<{
     imageId: string;
     rect: { x: number; y: number; width: number; height: number };
@@ -179,6 +180,7 @@ export function ImageLayer({
       const dy = ev.clientY - session.startClientY;
       const didMove = session.hasMoved;
       dragSessionRef.current = null;
+      setDraggingImageId(null);
       setLivePreviewRect(null);
 
       if (didMove && onMoveOrResizeImage) {
@@ -290,6 +292,7 @@ export function ImageLayer({
             lockAspectRatio: edit?.lockAspectRatio ?? true,
             hasMoved: false,
           };
+          setDraggingImageId(img.id);
         };
 
         const corners: Array<{
@@ -368,7 +371,7 @@ export function ImageLayer({
               width: `${screenRect.width}px`,
               height: `${screenRect.height}px`,
               pointerEvents: isSelectMode ? "auto" : "none",
-              touchAction: isSelected && isSelectMode ? "none" : undefined,
+              touchAction: draggingImageId === img.id ? "none" : undefined,
             }}
             title={
               isSelectMode
@@ -407,6 +410,9 @@ export function ImageLayer({
                     tabIndex={0}
                     onPointerDown={(e) => startDragSession(e, corner.mode)}
                     onClick={(e) => e.stopPropagation()}
+                    style={{
+                      touchAction: draggingImageId === img.id ? "none" : undefined,
+                    }}
                     className={`absolute ${corner.posClass} ${corner.cursorClass} w-3 h-3 bg-violet-600 hover:bg-violet-700 rounded-full border-2 border-white shadow-sm z-30`}
                   />
                 ))}

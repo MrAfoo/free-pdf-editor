@@ -66,6 +66,14 @@ describe("Phase 7.1 — Text Bounds & Normalization Utilities", () => {
     expect(bounds.height).toBe(14);
   });
 
+  it("computes clickable bounds for upside-down text with missing font metrics", () => {
+    const { bounds } = computeItemBounds([-12, 0, 0, -12, 100, 100], 40, 12, {
+      descent: NaN,
+    });
+
+    expect(bounds).toEqual({ x: 60, y: 90.4, width: 40, height: 12 });
+  });
+
   it("computes union bounds enclosing multiple items", () => {
     const boundsList = [
       { x: 50, y: 700, width: 40, height: 12 },

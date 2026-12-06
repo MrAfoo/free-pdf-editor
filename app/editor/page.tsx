@@ -698,7 +698,11 @@ export default function EditorPage() {
   /**
    * Phase 7.2: Existing PDF Content Stream Text Editing Handlers (Undo/Redo tracked)
    */
-  const handleEditTextBlock = (block: PDFTextBlock, newText: string) => {
+  const handleEditTextBlock = (
+    block: PDFTextBlock,
+    newText: string,
+    styleUpdate?: ExistingTextStyleEdit
+  ) => {
     const pageCtx = resolveEditPageContext(block.pageIndex);
     pushHistorySnapshot();
     setTextEdits((prev) => {
@@ -710,6 +714,7 @@ export default function EditorPage() {
             ...existing,
             pageUid: pageCtx.uid,
             currentText: newText,
+            style: styleUpdate ? { ...existing.style, ...styleUpdate } : existing.style,
             isDeleted: false,
             updatedAt: getAnnotationTimestamp(),
           }
@@ -723,6 +728,7 @@ export default function EditorPage() {
             currentBounds: { ...block.bounds },
             deltaX: 0,
             deltaY: 0,
+            style: styleUpdate,
             isDeleted: false,
             updatedAt: getAnnotationTimestamp(),
           };

@@ -116,14 +116,19 @@ export default function MergePdfPage() {
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
-    if (e.dataTransfer.files) {
-      handleFiles(e.dataTransfer.files);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      const droppedFiles = Array.from(e.dataTransfer.files);
+      void handleFiles(droppedFiles);
     }
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files) {
-      handleFiles(e.target.files);
+    if (e.target.files && e.target.files.length > 0) {
+      // Snapshot File[] before resetting input value because browsers empty live FileLists in-place.
+      const selectedFiles = Array.from(e.target.files);
+      e.target.value = "";
+      void handleFiles(selectedFiles);
+      return;
     }
     e.target.value = "";
   };

@@ -37,7 +37,7 @@ export interface TextPropertiesPanelProps {
   capability?: EditingCapability | null;
   openEditTrigger?: number;
   openStyleTrigger?: number;
-  onEditText?: (block: PDFTextBlock, newText: string) => void;
+  onEditText?: (block: PDFTextBlock, newText: string, styleUpdate?: ExistingTextStyleEdit) => void;
   onDeleteBlock?: (block: PDFTextBlock) => void;
   onMoveBlock?: (block: PDFTextBlock, deltaX: number, deltaY: number) => void;
   onStyleBlock?: (block: PDFTextBlock, styleUpdate: ExistingTextStyleEdit) => void;
@@ -95,9 +95,12 @@ function TextPropertiesPanelContent({
   const hasFontSubstitution = Boolean(
     activeStyle?.fontFamily || activeStyle?.customFontId
   );
+  const needsReplacementFont =
+    capability?.useReplacementFontOnEdit && !hasFontSubstitution;
   const canEdit = Boolean(
     onEditText &&
-      (!capability || capability.canEditText || (hasFontSubstitution && capability.canStyle))
+      (!capability || capability.canEditText || needsReplacementFont ||
+        (hasFontSubstitution && capability.canStyle))
   );
   const canDelete = Boolean(
     onDeleteBlock && (!capability || capability.canDelete)
@@ -152,15 +155,6 @@ function TextPropertiesPanelContent({
         hasStyleChanges(activeEdit.style, style.fontSize))
   );
 
-  const validation = React.useMemo(() => {
-    if (!isEditingText) return { valid: true };
-    return validateReplacementForCapability(
-      draftText,
-      capability ?? undefined,
-      activeStyle
-    );
-  }, [isEditingText, draftText, capability, activeStyle]);
-
   const resolvedOriginalFont = React.useMemo(() => {
     if (
       capability?.fontInfo?.baseFont &&
@@ -186,6 +180,17 @@ function TextPropertiesPanelContent({
   const effectiveColorHex =
     activeStyle?.color ?? capability?.detectedColorHex ?? style.color ?? "#000000";
 
+  const replacementStyle = isEditingText && needsReplacementFont
+    ? recommendSubstituteFont(resolvedOriginalFont.family, draftText, effectiveBold, effectiveItalic)
+    : undefined;
+  const validation = isEditingText
+    ? validateReplacementForCapability(
+        draftText,
+        capability ?? undefined,
+        replacementStyle ? { ...activeStyle, ...replacementStyle } : activeStyle
+      )
+    : { valid: true };
+
   const hasLengthOverflowWarning =
     isEditingText &&
     text.length > 0 &&
@@ -200,7 +205,13 @@ function TextPropertiesPanelContent({
 
   const handleApplyText = () => {
     if (!onEditText || !validation.valid) return;
-    onEditText(selectedBlock, draftText);
+    if (draftText !== currentText) {
+      if (replacementStyle) {
+        onEditText(selectedBlock, draftText, replacementStyle);
+      } else {
+        onEditText(selectedBlock, draftText);
+      }
+    }
     setIsEditingText(false);
   };
 
@@ -260,7 +271,7 @@ function TextPropertiesPanelContent({
     <div
       role="complementary"
       aria-label="Selected Text Properties"
-      className={`bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl shadow-lg p-3 sm:p-4 text-neutral-900 dark:text-neutral-100 animate-in fade-in slide-in-from-bottom-2 duration-150 ${className}`}
+      className={`bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl shadow-lg p-2.5 sm:p-4 text-neutral-900 dark:text-neutral-100 animate-in fade-in slide-in-from-bottom-2 duration-150 ${className}`}
     >
       {/* Header with Title and Deselect Button */}
       <div className="flex items-center justify-between pb-2 mb-2 border-b border-neutral-100 dark:border-neutral-800">
@@ -344,6 +355,16 @@ function TextPropertiesPanelContent({
               autoFocus
               className="w-full p-2 rounded-lg bg-white dark:bg-neutral-950 border border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 font-mono text-xs text-neutral-900 dark:text-neutral-100 resize-y"
             />
+
+            {replacementStyle && (
+              <p className="text-[11px] text-neutral-600 dark:text-neutral-300">
+                Saving this edit will use {replacementStyle.fontFamily === "LiberationSans"
+                  ? "Liberation Sans"
+                  : replacementStyle.fontFamily === "TimesRoman"
+                    ? "Times Roman"
+                    : replacementStyle.fontFamily}.
+              </p>
+            )}
 
             {!validation.valid && validation.message && (
               <div
@@ -502,7 +523,7 @@ function TextPropertiesPanelContent({
       )}
 
       {/* Typography & Position Metadata Grid */}
-      <div className="grid grid-cols-2 gap-2 mb-3 text-xs">
+      <div className="grid grid-cols-2 gap-1.5 sm:gap-2 mb-2.5 sm:mb-3 text-xs">
         {/* Font Family + Detected Color Swatch */}
         <div className="p-2 rounded-lg bg-neutral-50 dark:bg-neutral-800/40 border border-neutral-200/60 dark:border-neutral-800">
           <span className="text-[10px] text-neutral-500 block">Font Family</span>

@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { PDFDocumentMetadata } from "@/types/pdf";
 import { formatBytes } from "@/lib/utils";
 
@@ -141,6 +142,7 @@ export function EditorTopBar({
 
       {/* Right: Actions */}
       <div className="flex items-center gap-2 shrink-0">
+        <ThemeToggle />
         <div className="hidden lg:flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400 mr-2">
           <Shield className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
           <span>Local Memory</span>

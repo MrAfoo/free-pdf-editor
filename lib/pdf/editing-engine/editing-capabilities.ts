@@ -70,13 +70,29 @@ export function evaluateBlockCapability(
   if (fontInfo.subtype === "Type3" || fontInfo.encodingKind === "type3") {
     return {
       canEditText: false,
+      useReplacementFontOnEdit: true,
       canDelete: true,
       canMove: true,
       canStyle: true,
       mode: "delete_move_only",
       detectedColorHex,
       fontWarning:
-        "Type3 font detected. Substitute a standard or TrueType font in Style controls to edit characters.",
+        "The embedded Type 3 font needs a replacement font when you edit this text.",
+      fontInfo,
+      location,
+    };
+  }
+
+  if (location.matchedOps.some((op) => op.fontKey !== fontInfo.fontKey)) {
+    return {
+      canEditText: false,
+      useReplacementFontOnEdit: true,
+      canDelete: true,
+      canMove: true,
+      canStyle: true,
+      mode: "delete_move_only",
+      detectedColorHex,
+      fontWarning: "This line uses multiple fonts. Editing it will use a single replacement font.",
       fontInfo,
       location,
     };

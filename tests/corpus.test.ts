@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it, expect } from "vitest";
+import { PDFDocument } from "pdf-lib";
 import { loadPDFDocument } from "@/lib/pdf/load-pdf";
 import { extractPageText } from "@/lib/pdf/text-extraction";
-import { analyzePageContent } from "@/lib/pdf/editing-engine";
+import { analyzePageContent, bytesToLatin1, extractPageContentStreamBytes } from "@/lib/pdf/editing-engine";
 import { exportModifiedPDF } from "@/lib/pdf/export-pdf";
 
 const CORPUS_DIR = path.join(process.cwd(), "tests", "corpus");
@@ -134,4 +135,71 @@ describe("Corpus PDF Regression Suite (tests/corpus/*.pdf)", () => {
       30000
     );
   }
+
+  it("edits and deletes lines fragmented across embedded fonts and text objects", async () => {
+    const bytes = new Uint8Array(fs.readFileSync(path.join(CORPUS_DIR, "GI-AIWMD affan.pdf")));
+    const loaded = await loadPDFDocument(bytes);
+    try {
+      const { blocks } = await extractPageText(await loaded.pdfDocProxy.getPage(1), 0);
+      const [firstLine, nextLine] = blocks;
+      const longLine = blocks.reduce((longest, block) =>
+        block.text.length > longest.text.length ? block : longest
+      );
+      const { capabilitiesByBlockId } = await analyzePageContent(bytes, 0, blocks);
+      expect(blocks.every(({ bounds }) => Number.isFinite(bounds.y) && bounds.height > 0)).toBe(true);
+      expect(capabilitiesByBlockId[firstLine.id].mode).toBe("delete_move_only");
+      expect(capabilitiesByBlockId[longLine.id].canDelete).toBe(true);
+
+      const replacement = "Edited line";
+      const exported = await exportModifiedPDF({
+        originalBytes: bytes,
+        pages: loaded.pages,
+        annotations: [{
+          id: "white-stroke",
+          type: "draw",
+          pageIndex: 0,
+          x: 100,
+          y: 100,
+          width: 20,
+          height: 10,
+          points: [{ x: 100, y: 100 }, { x: 120, y: 110 }],
+          strokeColor: "#ffffff",
+          strokeWidth: 3,
+          createdAt: 0,
+        }],
+        textEdits: [firstLine, longLine].map((block) => ({
+          id: block.id,
+          blockId: block.id,
+          pageIndex: 0,
+          originalBlock: block,
+          currentText: block === firstLine ? replacement : block.text,
+          currentBounds: block.bounds,
+          deltaX: 0,
+          deltaY: 0,
+          isDeleted: block === longLine,
+          updatedAt: 0,
+          style: block === firstLine ? { fontFamily: "Helvetica" } : undefined,
+        })),
+      });
+      const output = await PDFDocument.load(exported);
+      const outputContents = bytesToLatin1(extractPageContentStreamBytes(output.getPage(0).node));
+      expect(outputContents).toMatch(/1 1 1 RG\s+3 w\s+\[\] 0 d\s+100 100 m[\s\S]*?120 110 l\s+S/);
+      const reopened = await loadPDFDocument(exported);
+      try {
+        const result = await extractPageText(await reopened.pdfDocProxy.getPage(1), 0);
+        expect(result.blocks.map((block) => block.text)).toEqual(
+          blocks.flatMap((block) => {
+            if (block === firstLine) return [replacement];
+            if (block === longLine) return [];
+            return [block.text];
+          })
+        );
+        expect(result.blocks[1].bounds.y).toBeCloseTo(nextLine.bounds.y, 1);
+      } finally {
+        await reopened.destroy();
+      }
+    } finally {
+      await loaded.destroy();
+    }
+  });
 });

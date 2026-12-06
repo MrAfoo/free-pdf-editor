@@ -107,6 +107,10 @@ describe("EditorToolbar Component", () => {
 
     expect(screen.getByText("Pen Properties:")).toBeDefined();
     expect(screen.getByText("Thickness:")).toBeDefined();
+    const white = screen.getByRole("button", { name: "White" });
+    expect(white.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(white);
+    expect(handleUpdateSettings).toHaveBeenCalledWith({ strokeColor: "#ffffff" });
   });
 
   it("displays contextual property strip when highlight tool is active", () => {
