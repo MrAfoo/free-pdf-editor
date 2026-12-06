@@ -236,6 +236,7 @@ export function EditorCanvasArea({
     handleSelectImageRef.current = handleSelectImage;
   });
   const prevPageIndexRef = React.useRef(selectedPageIndex);
+  const previousToolRef = React.useRef(activeTool);
 
   const [openEditTrigger, setOpenEditTrigger] = React.useState(0);
   const [openStyleTrigger, setOpenStyleTrigger] = React.useState(0);
@@ -487,17 +488,18 @@ export function EditorCanvasArea({
     };
   }, [pdfDocProxy, rawBytes, currentPage]);
 
-  // Deselect text/image selections ONLY when selectedPageIndex actually changes
+  // End the text selection when leaving the page or the Select tool.
   React.useEffect(() => {
-    if (prevPageIndexRef.current === selectedPageIndex) {
-      return;
-    }
+    const pageChanged = prevPageIndexRef.current !== selectedPageIndex;
+    const leftSelectTool = previousToolRef.current === "select" && activeTool !== "select";
     prevPageIndexRef.current = selectedPageIndex;
+    previousToolRef.current = activeTool;
+    if (!pageChanged && !leftSelectTool) return;
     handleSelectBlockRef.current(null);
-    handleSelectImageRef.current(null);
+    if (pageChanged) handleSelectImageRef.current(null);
     setOpenEditTrigger(0);
     setOpenStyleTrigger(0);
-  }, [selectedPageIndex]);
+  }, [activeTool, selectedPageIndex]);
 
   const renderGenerationRef = React.useRef(0);
   const lastRenderContextRef = React.useRef<string>("");
@@ -839,6 +841,17 @@ export function EditorCanvasArea({
       id="main-content"
       ref={containerRef}
       onPointerDown={handlePanPointerDown}
+      onClick={(event) => {
+        if (
+          activeTool === "select" &&
+          selectedTextBlock &&
+          (event.target === event.currentTarget || event.target === canvasRef.current)
+        ) {
+          handleSelectBlock(null);
+          setOpenEditTrigger(0);
+          setOpenStyleTrigger(0);
+        }
+      }}
       style={{
         scrollbarGutter: "stable",
         touchAction: activeTool === "hand" ? "pan-x pan-y" : undefined,
@@ -1103,7 +1116,7 @@ export function EditorCanvasArea({
       </div>
 
       {/* Selected Text Properties & Editing Panel (Phase 7.1 & 7.2) */}
-      {selectedTextBlock && !activeBlockEdit?.isDeleted && (
+      {activeTool === "select" && selectedTextBlock && !activeBlockEdit?.isDeleted && (
         <div className="sticky bottom-2 sm:bottom-4 z-30 mt-3 sm:mt-4 w-full max-w-2xl px-1.5 sm:px-2">
           <TextPropertiesPanel
             selectedBlock={selectedTextBlock}

@@ -342,6 +342,7 @@ function TextPropertiesPanelContent({
         <TypographyToolbar
           selectedBlock={selectedBlock}
           currentText={isEditingText ? draftText : currentText}
+          committedText={currentText}
           currentStyle={activeStyle}
           capability={capability}
           onApplyStyle={(styleUpdate) => onStyleBlock(selectedBlock, styleUpdate)}

@@ -223,7 +223,7 @@ export function TextLayer({
           return null;
         }
 
-        const isSelected = selectedBlockId === block.id;
+        const isSelected = isSelectMode && selectedBlockId === block.id;
         const cap = capabilitiesByBlockId?.[block.id];
         // Require the block to be selected before drag-moving so initial click/swipe
         // selects cleanly instead of accidentally offsetting lines.
@@ -348,10 +348,10 @@ export function TextLayer({
                 : "pointer-events-none"
             } ${
               isSelected
-                ? "border-2 border-blue-600 bg-blue-500/15 shadow-sm ring-2 ring-blue-400/40 rounded-xs z-20"
-                : isModified
-                ? "border border-emerald-500/60 bg-emerald-500/5 hover:border-blue-500 hover:bg-blue-500/10 rounded-xs z-10"
-                : "border border-transparent hover:border-blue-400/80 hover:bg-blue-500/10 rounded-xs z-10"
+                ? "border border-blue-600 rounded-xs z-20"
+                : isSelectMode
+                ? "border border-transparent hover:border-blue-400/80 hover:bg-blue-500/10 focus-visible:ring-2 focus-visible:ring-blue-600 rounded-xs z-10"
+                : ""
             }`}
           >
             {/* Corner resize/selection indicators when selected */}

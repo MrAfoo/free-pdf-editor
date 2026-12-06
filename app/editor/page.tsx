@@ -48,6 +48,7 @@ import {
   type PdfExportOptions,
 } from "@/lib/pdf/save-file";
 import { printPdfBytes } from "@/lib/pdf/print-pdf";
+import { adjustTextColorRanges } from "@/lib/pdf/text-color-ranges";
 import { runExportModifiedPDF } from "@/lib/pdf/worker-client";
 import { readFormFields, type EditorFormField, type FormEdits, type FormFieldValue } from "@/lib/pdf/form-fields";
 import {
@@ -148,7 +149,16 @@ export default function EditorPage() {
   const [statusNotice, setStatusNotice] = React.useState<{
     type: "info" | "success" | "warning" | "error";
     message: string;
+    dismissAfterMs?: number;
   } | null>(null);
+
+  React.useEffect(() => {
+    if (statusNotice?.dismissAfterMs === undefined) return;
+    const timer = window.setTimeout(() => {
+      setStatusNotice((current) => (current === statusNotice ? null : current));
+    }, statusNotice.dismissAfterMs);
+    return () => window.clearTimeout(timer);
+  }, [statusNotice]);
 
   // Undo / Redo history stacks for page and annotation operations (deduplicated image assets)
   const imageAssetStoreRef = React.useRef<ImageAssetStore>(createImageAssetStore());
@@ -737,12 +747,20 @@ export default function EditorPage() {
       const existing = prev.find(
         (e) => matchesPageKey(e, pageCtx) && e.blockId === block.id
       );
+      let style = styleUpdate ? { ...existing?.style, ...styleUpdate } : existing?.style;
+      const currentText = existing?.currentText ?? block.text;
+      if (style?.colorRanges?.length && newText !== currentText) {
+        style = {
+          ...style,
+          colorRanges: adjustTextColorRanges(style.colorRanges, currentText, newText),
+        };
+      }
       const updatedEntry: ExistingTextEdit = existing
         ? {
             ...existing,
             pageUid: pageCtx.uid,
             currentText: newText,
-            style: styleUpdate ? { ...existing.style, ...styleUpdate } : existing.style,
+            style,
             isDeleted: false,
             updatedAt: getAnnotationTimestamp(),
           }
@@ -756,7 +774,7 @@ export default function EditorPage() {
             currentBounds: { ...block.bounds },
             deltaX: 0,
             deltaY: 0,
-            style: styleUpdate,
+            style,
             isDeleted: false,
             updatedAt: getAnnotationTimestamp(),
           };
@@ -1177,6 +1195,7 @@ export default function EditorPage() {
         setStatusNotice({
           type: "success",
           message: "Image replaced. Use Ctrl+Z to undo.",
+          dismissAfterMs: 1500,
         });
       };
       imgEl.src = rawDataUrl;

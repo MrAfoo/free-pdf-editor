@@ -3,17 +3,19 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { describe, it, expect, beforeAll, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { PDFDocument, PDFName } from "pdf-lib";
+import { PDFDocument, PDFName, StandardFonts } from "pdf-lib";
 import { loadPDFDocument } from "@/lib/pdf/load-pdf";
 import { extractPageText } from "@/lib/pdf/text-extraction";
 import { exportModifiedPDF } from "@/lib/pdf/export-pdf";
 import {
   analyzePageTextCapabilities,
+  buildSinglePagePreviewPdf,
   bytesToLatin1,
   extractPageContentStreamBytes,
   extractStreamTextOps,
   inspectPageFonts,
   parseContentStream,
+  writePageContentStream,
 } from "@/lib/pdf/editing-engine";
 import { preloadBundledLiberationFont } from "@/lib/pdf/font-manager";
 import { createPdfWithCustomText } from "@/tests/fixtures/pdf-fixtures";
@@ -113,6 +115,97 @@ describe("Phase 7.3 — Typography Styling & Font Substitution Export", () => {
     expect(rawStream).toMatch(/24\s+Tf/);
     expect(rawStream).toMatch(/0\.1451\s+0\.3882\s+0\.9216\s+rg/);
     await reopened.destroy();
+  });
+
+  it("preserves the color and position of neighboring text in preview and exported PDFs", async () => {
+    const source = await PDFDocument.create();
+    const page = source.addPage([612, 792]);
+    const font = await source.embedFont(StandardFonts.Helvetica);
+    page.node.setFontDictionary(PDFName.of("F1"), font.ref);
+    writePageContentStream(source, page, [
+      "1 0 0 rg",
+      "BT /F1 14 Tf 1 0 0 1 54 700 Tm",
+      "[(Na) -30 (me : Syed Affan Ali)] TJ",
+      "0 -25 Td (Adjacent text) Tj ET",
+    ].join("\n"));
+    const originalBytes = await source.save();
+    const loaded = await loadPDFDocument(originalBytes);
+    const extracted = await extractPageText(await loaded.pdfDocProxy.getPage(1), 0);
+    const block = extracted.blocks.find((candidate) => candidate.text.startsWith("Name"))!;
+    expect(block.text).toBe("Name : Syed Affan Ali");
+    const edit: ExistingTextEdit = {
+      id: "color-range",
+      blockId: block.id,
+      pageIndex: 0,
+      originalBlock: block,
+      currentText: block.text,
+      currentBounds: block.bounds,
+      deltaX: 0,
+      deltaY: 0,
+      isDeleted: false,
+      style: { colorRanges: [{ start: 0, end: 4, color: "#ffffff" }] },
+      updatedAt: 0,
+    };
+
+    const outputs = await Promise.all([
+      buildSinglePagePreviewPdf(originalBytes, 0, [edit]),
+      exportModifiedPDF({ originalBytes, pages: loaded.pages, textEdits: [edit] }),
+    ]);
+    await loaded.destroy();
+    for (const bytes of outputs) {
+      const pdf = await PDFDocument.load(bytes);
+      const node = pdf.getPages()[0].node;
+      const parsed = parseContentStream(bytesToLatin1(extractPageContentStreamBytes(node)));
+      expect(parsed.operators.filter((op) => op.operator === "TJ")
+        .flatMap((op) => op.operands[0].raw.match(/-30/g) ?? [])).toEqual(["-30"]);
+      const { textOps } = extractStreamTextOps(parsed, inspectPageFonts(node), node);
+      const painted = textOps.filter((op) => op.decodedText.trim());
+      expect(painted.map((op) => [op.decodedText, op.stateBefore.fillColorHex])).toEqual([
+        ["Name", "#ffffff"],
+        [" : Syed Affan Ali", "#ff0000"],
+        ["Adjacent text", "#ff0000"],
+      ]);
+
+      const reopened = await loadPDFDocument(bytes);
+      const output = await extractPageText(await reopened.pdfDocProxy.getPage(1), 0);
+      expect(output.blocks.map((entry) => entry.text)).toEqual(extracted.blocks.map((entry) => entry.text));
+      expect(output.blocks[0].bounds.width).toBeCloseTo(block.bounds.width, 4);
+      await reopened.destroy();
+    }
+  });
+
+  it("applies a swatch only to the highlighted characters and can reset to the whole line", () => {
+    const block: PDFTextBlock = {
+      id: "text-color",
+      pageIndex: 0,
+      pageNumber: 1,
+      text: "Name : Syed Affan Ali",
+      bounds: { x: 0, y: 0, width: 160, height: 12 },
+      style: { fontName: "Helvetica", fontFamily: "Helvetica", fontSize: 12, color: "#ff0000" },
+      items: [],
+    };
+    const onStyleBlock = vi.fn();
+    render(
+      <TextPropertiesPanel
+        selectedBlock={block}
+        onDeselect={vi.fn()}
+        onStyleBlock={onStyleBlock}
+        openStyleTrigger={1}
+      />
+    );
+    const selection = screen.getByLabelText<HTMLTextAreaElement>("Highlight the text you want to recolor");
+    selection.focus();
+    selection.setSelectionRange(0, 4);
+    fireEvent.select(selection);
+    expect(screen.getByText("Color applies to “Name”")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Set color White" }));
+    expect(onStyleBlock).toHaveBeenLastCalledWith(block, {
+      colorRanges: [{ start: 0, end: 4, color: "#ffffff" }],
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Use whole line" }));
+    fireEvent.click(screen.getByRole("button", { name: "Set color Purple" }));
+    expect(onStyleBlock).toHaveBeenLastCalledWith(block, { color: "#9333ea", colorRanges: undefined });
   });
 
   it("substitutes a subset/ToUnicode font with Liberation Sans TTF via fontkit to unlock unseen Unicode glyphs", async () => {

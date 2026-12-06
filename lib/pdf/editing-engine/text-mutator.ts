@@ -1,6 +1,5 @@
 import { PDFDocument, PDFFont, PDFPage } from "pdf-lib";
 import { ExistingTextEdit, ExistingTextStyleEdit } from "@/types/pdf";
-import { hexToRgb } from "@/lib/pdf/annotations";
 import { embedFontForStyle } from "@/lib/pdf/font-manager";
 import {
   ExtractStreamOpsOptions,
@@ -13,6 +12,7 @@ import {
 import {
   applyStreamPatches,
   buildTextShowSequence,
+  formatPdfHexString,
   formatPdfNumber,
   formatTmOperator,
 } from "./content-stream-writer";
@@ -29,6 +29,7 @@ import {
   registerResourceInResourcesDict,
 } from "./form-xobject-utils";
 import { locateTextBlockInStream } from "./text-locator";
+import { buildColoredReplacementSequence, buildOriginalColorSequences, buildRgbFillCommand, restorePaint } from "./text-color";
 import {
   ContentStreamOperator,
   ExtractedStreamTextOp,
@@ -37,6 +38,7 @@ import {
   StreamPatch,
   TextEditLocation,
   TextEditResult,
+  TextPaint,
 } from "./types";
 
 export interface FontSubstitutionOverride {
@@ -114,6 +116,7 @@ export function hasStyleChanges(
     style.fontFamily ||
       style.customFontId ||
       style.color ||
+      style.colorRanges?.length ||
       style.isBold !== undefined ||
       style.isItalic !== undefined ||
       (style.fontSize !== undefined &&
@@ -143,16 +146,6 @@ function buildPdfFontShowSequence(
     parts.push(`${encoded.toString()} Tj`);
   }
   return parts.join("\n");
-}
-
-function buildRgbFillCommand(hexColor: string, renderingMode: number): string {
-  const { r, g, b } = hexToRgb(hexColor);
-  const fill = `${formatPdfNumber(r)} ${formatPdfNumber(g)} ${formatPdfNumber(b)} rg`;
-  if (renderingMode === 1 || renderingMode === 2) {
-    const stroke = `${formatPdfNumber(r)} ${formatPdfNumber(g)} ${formatPdfNumber(b)} RG`;
-    return `${fill}\n${stroke}`;
-  }
-  return fill;
 }
 
 /**
@@ -252,6 +245,7 @@ export function applySingleTextEditToRawStream(
     edit.style?.fontSize !== undefined &&
     Math.abs(edit.style.fontSize - firstOp.effectiveFontSize) > 0.05;
   const hasColorOverride = Boolean(edit.style?.color);
+  const colorRanges = edit.style?.colorRanges ?? [];
   const targetColorCmd = edit.style?.color
     ? buildRgbFillCommand(edit.style.color, firstOp.stateBefore.renderingMode)
     : firstOp.stateBefore.fillColorCommand;
@@ -266,14 +260,17 @@ export function applySingleTextEditToRawStream(
   // Build re-encoded text sequence if text changed OR font was substituted
   const mustRewriteTextShow = isReplaced || Boolean(fontSubstitution);
   let encodedReplacementSeq = "";
+  let originalColorSequences: Map<number, string> | null = null;
 
   if (!isDeleted && mustRewriteTextShow) {
     if (fontSubstitution) {
-      encodedReplacementSeq = buildPdfFontShowSequence(
-        edit.currentText,
-        fontSubstitution.pdfFont,
-        lineHeight
-      );
+      const { pdfFont } = fontSubstitution;
+      encodedReplacementSeq = colorRanges.length
+        ? buildColoredReplacementSequence(
+            edit.currentText, colorRanges, (text) => pdfFont.encodeText(text).toString(),
+            lineHeight, firstOp.stateBefore, edit.style?.color
+          )
+        : buildPdfFontShowSequence(edit.currentText, pdfFont, lineHeight);
     } else {
       if (!capability.canEditText || !location.fontInfo) {
         return {
@@ -295,15 +292,24 @@ export function applySingleTextEditToRawStream(
         };
       }
 
-      const { linesBytes, isTwoByteCID } = encodeTextToPdfBytes(
-        edit.currentText,
-        location.fontInfo
-      );
-      encodedReplacementSeq = buildTextShowSequence(
-        linesBytes,
-        isTwoByteCID,
-        lineHeight
-      );
+      const { fontInfo } = location;
+      if (colorRanges.length) {
+        encodedReplacementSeq = buildColoredReplacementSequence(
+          edit.currentText, colorRanges,
+          (text) => formatPdfHexString(encodeTextToPdfBytes(text, fontInfo).linesBytes[0]),
+          lineHeight, firstOp.stateBefore, edit.style?.color
+        );
+      } else {
+        const { linesBytes, isTwoByteCID } = encodeTextToPdfBytes(edit.currentText, fontInfo);
+        encodedReplacementSeq = buildTextShowSequence(linesBytes, isTwoByteCID, lineHeight);
+      }
+    }
+  } else if (!isDeleted && colorRanges.length) {
+    originalColorSequences = buildOriginalColorSequences(
+      operators, matchedOps, fontMap, edit.currentText, colorRanges, edit.style?.color
+    );
+    if (!originalColorSequences) {
+      return { rawText, applied: false, error: "The selected characters could not be matched to the PDF’s glyphs." };
     }
   }
 
@@ -384,8 +390,11 @@ export function applySingleTextEditToRawStream(
     const lines: string[] = [];
     lines.push("");
     lines.push("q");
-    if (targetColorCmd) {
-      lines.push(targetColorCmd);
+    const initialPaint = colorRanges.length && !hasColorOverride
+      ? restorePaint(snap)
+      : targetColorCmd;
+    if (initialPaint) {
+      lines.push(initialPaint);
     }
     lines.push("BT");
     if (targetFontKey) {
@@ -427,8 +436,8 @@ export function applySingleTextEditToRawStream(
               : frag.fontSize;
             lines.push(`/${frag.fontKey} ${formatPdfNumber(size)} Tf`);
           }
-          const color = frag.stateBefore.fillColorCommand;
-          if (!hasColorOverride && color && color !== previous.stateBefore.fillColorCommand) {
+          const color = originalColorSequences ? restorePaint(frag.stateBefore) : frag.stateBefore.fillColorCommand;
+          if (!hasColorOverride && color && (originalColorSequences || color !== previous.stateBefore.fillColorCommand)) {
             lines.push(color);
           }
           const fragShiftedEff: Matrix2D = [
@@ -442,7 +451,7 @@ export function applySingleTextEditToRawStream(
           lines.push(formatTmOperator(multiplyMatrices(fragShiftedEff, invEndCtm)));
         }
         const astFrag = operators[frag.operatorIndex];
-        lines.push(extractRawTextShowFromOp(rawText, astFrag));
+        lines.push(originalColorSequences?.get(frag.operatorIndex) ?? extractRawTextShowFromOp(rawText, astFrag));
       }
     }
 
@@ -672,6 +681,20 @@ export function applySingleTextEditToRawStream(
     if (location.btBlockSharedWithOtherText) {
       addSiblingAnchorIfNeeded();
     }
+  } else if (originalColorSequences) {
+    for (const op of matchedOps) {
+      const ast = operators[op.operatorIndex];
+      const colored = originalColorSequences.get(op.operatorIndex);
+      if (!colored && !hasColorOverride) continue;
+      const advance = buildDeletionReplacementForSharedOp(ast);
+      const base = edit.style?.color
+        ? buildRgbFillCommand(edit.style.color, op.stateBefore.renderingMode)
+        : "";
+      const replacement = colored
+        ? [advance, base, colored].filter(Boolean).join("\n")
+        : [base, advance, extractRawTextShowFromOp(rawText, ast)].filter(Boolean).join("\n");
+      patches.push({ startOffset: ast.startOffset, endOffset: ast.endOffset, replacement });
+    }
   }
 
   return {
@@ -695,6 +718,7 @@ interface LocatedEditTarget {
   streamPath: string[];
   formDoOpIndices: number[];
   outerCtm?: Matrix2D;
+  outerPaint?: TextPaint;
 }
 
 function locateEditStreamTarget(
@@ -725,6 +749,7 @@ function locateEditStreamTarget(
     streamPath,
     formDoOpIndices: firstOp.formDoOpIndices ?? [],
     outerCtm: firstOp.outerCtm,
+    outerPaint: firstOp.outerPaint,
   };
 }
 
@@ -774,6 +799,7 @@ function executeEditOnResolvedStream(
     fontSubstitution,
     {
       initialCtm: resolvedTarget.outerCtm,
+      initialPaint: resolvedTarget.outerPaint,
       traverseFormXObjects: false,
       _resources: formHandle.resourcesDict,
     }

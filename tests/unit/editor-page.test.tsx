@@ -248,10 +248,19 @@ describe("app/editor/page.tsx — Integration (Undo/Redo, Shortcuts, Unsaved Con
       onload?: () => void;
 
       set src(_value: string) {
-        queueMicrotask(() => this.onload?.());
+        Promise.resolve().then(() => this.onload?.());
+      }
+    }
+    class ReadImageFile {
+      result = "data:image/png;base64,aW1hZ2U=";
+      onload?: () => void;
+
+      readAsDataURL() {
+        Promise.resolve().then(() => this.onload?.());
       }
     }
     vi.stubGlobal("Image", DecodedImage);
+    vi.stubGlobal("FileReader", ReadImageFile);
     try {
       const { container } = render(<EditorPage />);
       await openSamplePdf(container);
@@ -266,8 +275,15 @@ describe("app/editor/page.tsx — Integration (Undo/Redo, Shortcuts, Unsaved Con
       };
       Object.defineProperty(picker, "files", { get: () => liveList });
       Object.defineProperty(picker, "value", { set: () => { chosen = undefined; } });
-      fireEvent.change(picker);
-      expect(await screen.findByText("Image replaced. Use Ctrl+Z to undo.")).toBeTruthy();
+      vi.useFakeTimers();
+      await act(async () => { fireEvent.change(picker); });
+      const notice = "Image replaced. Use Ctrl+Z to undo.";
+      expect(screen.getByText(notice)).toBeTruthy();
+      act(() => vi.advanceTimersByTime(1499));
+      expect(screen.getByText(notice)).toBeTruthy();
+      act(() => vi.advanceTimersByTime(1));
+      expect(screen.queryByText(notice)).toBeNull();
+      vi.useRealTimers();
 
       fireEvent.click(screen.getByRole("button", { name: /Export PDF/i }));
       fireEvent.click(await screen.findByRole("button", { name: /^Save PDF$/i }));
@@ -282,9 +298,33 @@ describe("app/editor/page.tsx — Integration (Undo/Redo, Shortcuts, Unsaved Con
         })
       ));
     } finally {
+      vi.useRealTimers();
       vi.unstubAllGlobals();
     }
   });
+
+  it("removes the outline from edited text when clicking blank space or changing tools", async () => {
+    const { container } = render(<EditorPage />);
+    await openSamplePdf(container);
+    const block = screen.getByTestId("text-block-p0-b0");
+    fireEvent.click(block);
+    fireEvent.click(screen.getByRole("button", { name: "Quick style selected text" }));
+    fireEvent.click(screen.getByRole("button", { name: "Set color Red" }));
+    expect(block.getAttribute("aria-pressed")).toBe("true");
+    expect(block.classList.contains("border-blue-600")).toBe(true);
+
+    fireEvent.click(screen.getByRole("img", { name: "PDF page 1" }));
+    expect(block.getAttribute("aria-pressed")).toBe("false");
+    expect(block.classList.contains("border-emerald-500/60")).toBe(false);
+    expect(block.classList.contains("border-transparent")).toBe(true);
+
+    fireEvent.click(block);
+    fireEvent.click(screen.getByRole("button", { name: "Pan Hand" }));
+    expect(block.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Quick style selected text" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    expect(block.getAttribute("aria-pressed")).toBe("false");
+  }, 15000);
 
   it("handles keyboard shortcuts, unsaved-changes confirmation, and export flow (success & failure)", async () => {
     const { container } = render(<EditorPage />);

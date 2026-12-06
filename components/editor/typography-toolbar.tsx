@@ -19,24 +19,18 @@ import {
   validateTextWithFontStyle,
 } from "@/lib/pdf/font-manager";
 import type { EditingCapability } from "@/lib/pdf/editing-engine";
+import { applyTextColorRange } from "@/lib/pdf/text-color-ranges";
+import { EDITOR_COLOR_PALETTE } from "./color-palette";
 
 export interface TypographyToolbarProps {
   selectedBlock: PDFTextBlock;
   currentText: string;
+  committedText?: string;
   currentStyle?: ExistingTextStyleEdit;
   capability?: EditingCapability | null;
   onApplyStyle: (styleUpdate: ExistingTextStyleEdit) => void;
   onAutoSubstitute?: (recommended: ExistingTextStyleEdit) => void;
 }
-
-const PRESET_COLORS = [
-  { hex: "#000000", label: "Black" },
-  { hex: "#334155", label: "Slate" },
-  { hex: "#2563eb", label: "Blue" },
-  { hex: "#dc2626", label: "Red" },
-  { hex: "#059669", label: "Emerald" },
-  { hex: "#d97706", label: "Amber" },
-];
 
 /**
  * TypographyToolbar renders Phase 7.3 font substitution, font family, bold/italic,
@@ -45,6 +39,7 @@ const PRESET_COLORS = [
 export function TypographyToolbar({
   selectedBlock,
   currentText,
+  committedText = currentText,
   currentStyle,
   capability,
   onApplyStyle,
@@ -53,6 +48,13 @@ export function TypographyToolbar({
   const fontInputRef = React.useRef<HTMLInputElement>(null);
   const [catalogVersion, setCatalogVersion] = React.useState(0);
   const [fontUploadError, setFontUploadError] = React.useState<string | null>(null);
+  const [selection, setSelection] = React.useState<{
+    text: string;
+    start: number;
+    end: number;
+  } | null>(null);
+  const colorTextRef = React.useRef<HTMLTextAreaElement>(null);
+  const colorTextId = React.useId();
 
   const catalog = React.useMemo(() => {
     void catalogVersion;
@@ -70,11 +72,17 @@ export function TypographyToolbar({
     currentStyle?.isItalic ?? Boolean(selectedBlock.style.isItalic);
   const effectiveSize =
     currentStyle?.fontSize ?? selectedBlock.style.fontSize;
-  const effectiveColor =
+  const lineColor =
     currentStyle?.color ??
     capability?.detectedColorHex ??
     selectedBlock.style.color ??
     "#000000";
+  const selectedRange = selection?.text === committedText ? selection : null;
+  const colorRanges = currentStyle?.colorRanges ?? [];
+  const rangeColor = selectedRange
+    ? colorRanges.find((range) => range.start <= selectedRange.start && range.end >= selectedRange.end)?.color
+    : undefined;
+  const effectiveColor = rangeColor ?? lineColor;
 
   const [sizeDraftState, setSizeDraftState] = React.useState<{
     base: number;
@@ -185,7 +193,7 @@ export function TypographyToolbar({
     });
   };
 
-  const applyAppearance = (update: Pick<ExistingTextStyleEdit, "fontSize" | "color">) => {
+  const applyAppearance = (update: Pick<ExistingTextStyleEdit, "fontSize" | "color" | "colorRanges">) => {
     const substitution = capability?.useReplacementFontOnEdit && effectiveFamily === "__original__"
       ? { fontFamily: ensureSubstitutionFamily(), isBold: effectiveBold, isItalic: effectiveItalic }
       : undefined;
@@ -199,7 +207,24 @@ export function TypographyToolbar({
   };
 
   const handleColorSelect = (hex: string) => {
-    if (hex !== effectiveColor) applyAppearance({ color: hex });
+    if (selectedRange) {
+      if (hex === rangeColor) return;
+      const substitution = capability?.fontInfo?.subtype === "Type3" &&
+        effectiveFamily === "__original__"
+        ? { fontFamily: ensureSubstitutionFamily(), isBold: effectiveBold, isItalic: effectiveItalic }
+        : undefined;
+      onApplyStyle({
+        ...currentStyle,
+        ...substitution,
+        colorRanges: applyTextColorRange(colorRanges, {
+          start: selectedRange.start,
+          end: selectedRange.end,
+          color: hex,
+        }),
+      });
+    } else if (hex !== lineColor || colorRanges.length > 0) {
+      applyAppearance({ color: hex, colorRanges: undefined });
+    }
   };
 
   const handleAutoSubstitute = () => {
@@ -404,6 +429,47 @@ export function TypographyToolbar({
         </div>
       </div>
 
+      {committedText && (
+        <div className="space-y-1">
+          <label htmlFor={colorTextId} className="block text-xs text-neutral-700 dark:text-neutral-200">
+            Highlight the text you want to recolor
+          </label>
+          <textarea
+            ref={colorTextRef}
+            id={colorTextId}
+            readOnly
+            value={committedText}
+            rows={committedText.includes("\n") ? 2 : 1}
+            onSelect={(event) => {
+              const { selectionStart: start, selectionEnd: end } = event.currentTarget;
+              setSelection(committedText.slice(start, end).trim()
+                ? { text: committedText, start, end }
+                : null);
+            }}
+            className="block w-full resize-y select-text rounded-md border border-neutral-300 bg-white px-2 py-1.5 font-mono text-sm text-neutral-900 focus-visible:outline-2 focus-visible:outline-blue-600 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-x-2 text-xs">
+            <p className="min-w-0 break-words text-neutral-600 dark:text-neutral-300" aria-live="polite">
+              {selectedRange
+                ? <>Color applies to “{committedText.slice(selectedRange.start, selectedRange.end)}”</>
+                : "Color applies to the whole line"}
+            </p>
+            {selectedRange && (
+              <button
+                type="button"
+                className="min-h-6 text-blue-700 underline dark:text-blue-300"
+                onClick={() => {
+                  colorTextRef.current?.setSelectionRange(0, 0);
+                  setSelection(null);
+                }}
+              >
+                Use whole line
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Text Color + Custom Font Row */}
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-neutral-200/60 dark:border-neutral-800">
         <div className="flex items-center gap-2 flex-wrap">
@@ -422,25 +488,28 @@ export function TypographyToolbar({
             className="w-7 h-7 p-0.5 rounded-md border border-neutral-300 dark:border-neutral-700 bg-white dark:bg-neutral-900 cursor-pointer"
           />
 
-          <div className="flex items-center gap-1">
-            {PRESET_COLORS.map((swatch) => {
-              const isActive =
-                effectiveColor.toLowerCase() === swatch.hex.toLowerCase();
+          <div className="flex flex-wrap items-center gap-1.5">
+            {EDITOR_COLOR_PALETTE.map((swatch) => {
+              const activeColor = selectedRange ? rangeColor : colorRanges.length ? undefined : lineColor;
+              const isActive = activeColor?.toLowerCase() === swatch.hex;
               return (
                 <button
                   key={swatch.hex}
                   type="button"
                   title={swatch.label}
                   aria-label={`Set color ${swatch.label}`}
+                  aria-pressed={Boolean(isActive)}
                   onClick={() => handleColorSelect(swatch.hex)}
                   style={{ backgroundColor: swatch.hex }}
-                  className={`w-5 h-5 rounded-full border flex items-center justify-center transition-transform ${
+                  className={`w-6 h-6 rounded-full border flex items-center justify-center transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
                     isActive
                       ? "border-blue-500 ring-2 ring-blue-400/50 scale-110"
                       : "border-neutral-300 dark:border-neutral-700 hover:scale-105"
                   }`}
                 >
-                  {isActive && <Check className="w-2.5 h-2.5 text-white drop-shadow" />}
+                  {isActive && (
+                    <Check className="w-3 h-3 rounded-full bg-black/70 text-white" aria-hidden="true" />
+                  )}
                 </button>
               );
             })}

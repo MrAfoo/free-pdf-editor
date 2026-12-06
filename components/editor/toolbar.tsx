@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { EditorTool, ToolSettings } from "@/types/pdf";
+import { EDITOR_COLOR_PALETTE } from "./color-palette";
 
 export type FitViewMode = "none" | "width" | "page";
 
@@ -122,15 +123,6 @@ export function EditorToolbar({
       description: "Draw translucent highlight boxes",
     },
   ];
-
-  const colorPalette = [
-    { label: "Black", hex: "#000000" },
-    { label: "Blue", hex: "#2563eb" },
-    { label: "Red", hex: "#dc2626" },
-    { label: "Green", hex: "#16a34a" },
-  ];
-
-  const penPalette = [...colorPalette, { label: "White", hex: "#ffffff" }];
 
   const highlightPalette = [
     { label: "Yellow", hex: "#fbbf24" },
@@ -460,16 +452,18 @@ export function EditorToolbar({
                 </div>
 
                 {/* Color Palette */}
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <span className="text-[11px] text-neutral-500">Color:</span>
-                  {colorPalette.map((c) => (
+                  {EDITOR_COLOR_PALETTE.map((c) => (
                     <button
                       key={c.hex}
                       type="button"
                       onClick={() => onUpdateToolSettings?.({ textColor: c.hex })}
                       title={c.label}
+                      aria-label={c.label}
+                      aria-pressed={toolSettings.textColor === c.hex}
                       className={cn(
-                        "w-4 h-4 rounded-full border transition-all",
+                        "w-6 h-6 rounded-full border transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600",
                         toolSettings.textColor === c.hex
                           ? "ring-2 ring-blue-500 scale-110 border-white"
                           : "border-neutral-300 dark:border-neutral-600 hover:scale-105"
@@ -509,9 +503,9 @@ export function EditorToolbar({
                 </div>
 
                 {/* Pen Color */}
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                   <span className="text-[11px] text-neutral-500">Color:</span>
-                  {penPalette.map((c) => (
+                  {EDITOR_COLOR_PALETTE.map((c) => (
                     <button
                       key={c.hex}
                       type="button"
@@ -520,7 +514,7 @@ export function EditorToolbar({
                       aria-label={c.label}
                       aria-pressed={toolSettings.strokeColor === c.hex}
                       className={cn(
-                        "w-4 h-4 rounded-full border transition-all",
+                        "w-6 h-6 rounded-full border transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600",
                         toolSettings.strokeColor === c.hex
                           ? "ring-2 ring-blue-500 scale-110 border-white"
                           : "border-neutral-300 dark:border-neutral-600 hover:scale-105"

@@ -199,10 +199,17 @@ export interface PDFTextSelection {
  * Phase 7.2 & 7.3: Pending mutation for an existing PDF text block.
  * Applied non-destructively in memory for live preview and during export.
  */
+export interface TextColorRange {
+  start: number;
+  end: number;
+  color: string;
+}
+
 export interface ExistingTextStyleEdit {
   fontFamily?: string; // "Helvetica" | "TimesRoman" | "Courier" | "LiberationSans" | customId
   fontSize?: number; // Target visual font size in PDF points
   color?: string; // Hex color "#rrggbb"
+  colorRanges?: TextColorRange[]; // UTF-16 offsets into currentText
   isBold?: boolean;
   isItalic?: boolean;
   customFontId?: string;

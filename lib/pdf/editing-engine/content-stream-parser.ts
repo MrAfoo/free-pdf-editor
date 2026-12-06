@@ -570,6 +570,7 @@ function cloneSnapshot(snap: TextGraphicsSnapshot): TextGraphicsSnapshot {
     horizontalScaling: snap.horizontalScaling,
     textRise: snap.textRise,
     renderingMode: snap.renderingMode,
+    paint: snap.paint,
     fillColorCommand: snap.fillColorCommand,
     fillColorHex: snap.fillColorHex,
   };
@@ -577,6 +578,7 @@ function cloneSnapshot(snap: TextGraphicsSnapshot): TextGraphicsSnapshot {
 
 export interface ExtractStreamOpsOptions {
   initialCtm?: Matrix2D;
+  initialPaint?: TextGraphicsSnapshot["paint"];
   streamKey?: string;
   streamPath?: string[];
   formDoOpIndices?: number[];
@@ -605,6 +607,7 @@ export function extractStreamTextOps(
   const outerCtm: Matrix2D = options.initialCtm
     ? ([...options.initialCtm] as Matrix2D)
     : [1, 0, 0, 1, 0, 0];
+  const outerPaint = options.initialPaint ?? { fill: "0 g", stroke: "0 G" };
   const streamKey = options.streamKey ?? "";
   const streamPath = options.streamPath ? [...options.streamPath] : [];
   const formDoOpIndices = options.formDoOpIndices
@@ -617,6 +620,7 @@ export function extractStreamTextOps(
 
   const stack: Array<{
     ctm: Matrix2D;
+    paint: TextGraphicsSnapshot["paint"];
     fillColorCommand?: string;
     fillColorHex: string;
     charSpacing: number;
@@ -641,6 +645,7 @@ export function extractStreamTextOps(
     horizontalScaling: 100,
     textRise: 0,
     renderingMode: 0,
+    paint: outerPaint,
     fillColorCommand: undefined,
     fillColorHex: "#000000",
   };
@@ -659,6 +664,7 @@ export function extractStreamTextOps(
       case "q": {
         stack.push({
           ctm: [...state.ctm] as Matrix2D,
+          paint: state.paint,
           fillColorCommand: state.fillColorCommand,
           fillColorHex: state.fillColorHex,
           charSpacing: state.charSpacing,
@@ -677,6 +683,7 @@ export function extractStreamTextOps(
         const restored = stack.pop();
         if (restored) {
           state.ctm = restored.ctm;
+          state.paint = restored.paint;
           state.fillColorCommand = restored.fillColorCommand;
           state.fillColorHex = restored.fillColorHex;
           state.charSpacing = restored.charSpacing;
@@ -708,6 +715,7 @@ export function extractStreamTextOps(
 
       case "rg": {
         state.fillColorCommand = stream.rawText.slice(op.startOffset, op.endOffset);
+        state.paint = { ...state.paint, fill: state.fillColorCommand, fillSpace: undefined };
         if (op.operands.length >= 3) {
           state.fillColorHex = rgbUnitToHex(
             getNumberOperand(op, 0, 0),
@@ -720,6 +728,7 @@ export function extractStreamTextOps(
 
       case "g": {
         state.fillColorCommand = stream.rawText.slice(op.startOffset, op.endOffset);
+        state.paint = { ...state.paint, fill: state.fillColorCommand, fillSpace: undefined };
         if (op.operands.length >= 1) {
           const gray = getNumberOperand(op, 0, 0);
           state.fillColorHex = rgbUnitToHex(gray, gray, gray);
@@ -729,6 +738,7 @@ export function extractStreamTextOps(
 
       case "k": {
         state.fillColorCommand = stream.rawText.slice(op.startOffset, op.endOffset);
+        state.paint = { ...state.paint, fill: state.fillColorCommand, fillSpace: undefined };
         if (op.operands.length >= 4) {
           const c = getNumberOperand(op, 0, 0);
           const m = getNumberOperand(op, 1, 0);
@@ -746,6 +756,7 @@ export function extractStreamTextOps(
       case "sc":
       case "scn": {
         state.fillColorCommand = stream.rawText.slice(op.startOffset, op.endOffset);
+        state.paint = { ...state.paint, fill: state.fillColorCommand };
         if (op.operands.length >= 3) {
           state.fillColorHex = rgbUnitToHex(
             getNumberOperand(op, 0, 0),
@@ -753,6 +764,33 @@ export function extractStreamTextOps(
             getNumberOperand(op, 2, 0)
           );
         }
+        break;
+      }
+
+      case "cs": {
+        const command = stream.rawText.slice(op.startOffset, op.endOffset);
+        state.paint = { ...state.paint, fillSpace: command, fill: "" };
+        break;
+      }
+
+      case "CS": {
+        const command = stream.rawText.slice(op.startOffset, op.endOffset);
+        state.paint = { ...state.paint, strokeSpace: command, stroke: "" };
+        break;
+      }
+
+      case "RG":
+      case "G":
+      case "K": {
+        const command = stream.rawText.slice(op.startOffset, op.endOffset);
+        state.paint = { ...state.paint, stroke: command, strokeSpace: undefined };
+        break;
+      }
+
+      case "SC":
+      case "SCN": {
+        const command = stream.rawText.slice(op.startOffset, op.endOffset);
+        state.paint = { ...state.paint, stroke: command };
         break;
       }
 
@@ -968,6 +1006,7 @@ export function extractStreamTextOps(
           streamPath,
           formDoOpIndices,
           outerCtm,
+          outerPaint,
           resolvedFontInfo: fontInfo,
         };
 
@@ -1029,6 +1068,7 @@ export function extractStreamTextOps(
                     pageLeaf,
                     {
                       initialCtm: childInitialCtm,
+                      initialPaint: state.paint,
                       streamKey: nextKey,
                       streamPath: [...streamPath, xName],
                       formDoOpIndices: [...formDoOpIndices, op.index],

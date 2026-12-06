@@ -1,0 +1,16 @@
+export const EDITOR_COLOR_PALETTE = [
+  { label: "Black", hex: "#000000" },
+  { label: "White", hex: "#ffffff" },
+  { label: "Slate", hex: "#334155" },
+  { label: "Gray", hex: "#6b7280" },
+  { label: "Red", hex: "#dc2626" },
+  { label: "Orange", hex: "#ea580c" },
+  { label: "Amber", hex: "#d97706" },
+  { label: "Yellow", hex: "#facc15" },
+  { label: "Green", hex: "#16a34a" },
+  { label: "Emerald", hex: "#059669" },
+  { label: "Teal", hex: "#0d9488" },
+  { label: "Blue", hex: "#2563eb" },
+  { label: "Purple", hex: "#9333ea" },
+  { label: "Pink", hex: "#db2777" },
+];

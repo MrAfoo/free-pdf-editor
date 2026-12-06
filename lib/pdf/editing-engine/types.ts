@@ -76,6 +76,13 @@ export interface FontResourceInfo {
   widths?: number[];
 }
 
+export interface TextPaint {
+  fill: string;
+  stroke: string;
+  fillSpace?: string;
+  strokeSpace?: string;
+}
+
 export interface TextGraphicsSnapshot {
   ctm: Matrix2D;
   tm: Matrix2D;
@@ -88,6 +95,7 @@ export interface TextGraphicsSnapshot {
   horizontalScaling: number;
   textRise: number;
   renderingMode: number;
+  paint: TextPaint;
   /** Most recent non-stroking color command string (e.g. "0 0 0 rg") */
   fillColorCommand?: string;
   /** Parsed hex fill color (e.g. "#000000") */
@@ -123,6 +131,7 @@ export interface ExtractedStreamTextOp {
   formDoOpIndices?: number[];
   /** Entry transformation matrix active inside this Form XObject (or identity for page) */
   outerCtm?: Matrix2D;
+  outerPaint?: TextPaint;
   /** Font resource table active within this operator's enclosing stream */
   resolvedFontInfo?: FontResourceInfo | null;
 }
