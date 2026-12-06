@@ -49,6 +49,7 @@ import {
 } from "@/lib/pdf/save-file";
 import { printPdfBytes } from "@/lib/pdf/print-pdf";
 import { runExportModifiedPDF } from "@/lib/pdf/worker-client";
+import { readFormFields, type EditorFormField, type FormEdits, type FormFieldValue } from "@/lib/pdf/form-fields";
 import {
   generateAnnotationId,
   getAnnotationTimestamp,
@@ -157,6 +158,18 @@ export default function EditorPage() {
   const [redoStack, setRedoStack] = React.useState<
     DehydratedEditorHistorySnapshot[]
   >([]);
+  const [formFields, setFormFields] = React.useState<EditorFormField[]>([]);
+  const [formEdits, setFormEdits] = React.useState<FormEdits>(() => new Map());
+
+  React.useEffect(() => {
+    if (!pdfDocProxy) return;
+    let current = true;
+    void readFormFields(pdfDocProxy).then(
+      (fields) => { if (current) setFormFields(fields); },
+      () => { if (current) setFormFields([]); }
+    );
+    return () => { current = false; };
+  }, [pdfDocProxy]);
 
   // Unsaved changes confirmation dialog & Save As export dialog
   const [confirmDialogOpen, setConfirmDialogOpen] = React.useState(false);
@@ -211,7 +224,7 @@ export default function EditorPage() {
         store
       );
       const dehydratedCurrent = dehydrateHistorySnapshot(
-        { pages, annotations, textEdits, imageEdits },
+        { pages, annotations, textEdits, imageEdits, formEdits },
         store
       );
       setRedoStack((currentRedo) => [...currentRedo, dehydratedCurrent]);
@@ -219,13 +232,14 @@ export default function EditorPage() {
       setAnnotations(previous.annotations);
       setTextEdits(previous.textEdits);
       setImageEdits(previous.imageEdits);
+      setFormEdits(previous.formEdits ?? new Map());
       setSelectedPageIndex((prev) =>
         Math.max(0, Math.min(prev, Math.max(0, previous.pages.length - 1)))
       );
       setHasUnsavedChanges(true);
       return currentUndo.slice(0, currentUndo.length - 1);
     });
-  }, [pages, annotations, textEdits, imageEdits]);
+  }, [pages, annotations, textEdits, imageEdits, formEdits]);
 
   const handleRedo = React.useCallback(() => {
     setRedoStack((currentRedo) => {
@@ -236,7 +250,7 @@ export default function EditorPage() {
         store
       );
       const dehydratedCurrent = dehydrateHistorySnapshot(
-        { pages, annotations, textEdits, imageEdits },
+        { pages, annotations, textEdits, imageEdits, formEdits },
         store
       );
       setUndoStack((currentUndo) => [...currentUndo, dehydratedCurrent]);
@@ -244,13 +258,14 @@ export default function EditorPage() {
       setAnnotations(next.annotations);
       setTextEdits(next.textEdits);
       setImageEdits(next.imageEdits);
+      setFormEdits(next.formEdits ?? new Map());
       setSelectedPageIndex((prev) =>
         Math.max(0, Math.min(prev, Math.max(0, next.pages.length - 1)))
       );
       setHasUnsavedChanges(true);
       return currentRedo.slice(0, currentRedo.length - 1);
     });
-  }, [pages, annotations, textEdits, imageEdits]);
+  }, [pages, annotations, textEdits, imageEdits, formEdits]);
 
   const handleZoomIn = React.useCallback(() => {
     setFitMode("none");
@@ -489,6 +504,8 @@ export default function EditorPage() {
     setAnnotations([]);
     setTextEdits([]);
     setImageEdits([]);
+    setFormFields([]);
+    setFormEdits(new Map());
     setSelectedAnnotationId(null);
     setSelectedTextBlock(null);
     setSelectedImageItem(null);
@@ -628,11 +645,22 @@ export default function EditorPage() {
 
   const pushHistorySnapshot = () => {
     const dehydrated = dehydrateHistorySnapshot(
-      { pages, annotations, textEdits, imageEdits },
+      { pages, annotations, textEdits, imageEdits, formEdits },
       imageAssetStoreRef.current
     );
     setUndoStack((prev) => [...prev, dehydrated]);
     setRedoStack([]);
+  };
+
+  const handleFormFieldChange = (name: string, value: FormFieldValue) => {
+    const field = formFields.find((candidate) => candidate.name === name);
+    if (!field || (formEdits.get(name) ?? field.value) === value) return;
+    pushHistorySnapshot();
+    const changes = new Map(formEdits);
+    if (field.value === value) changes.delete(name);
+    else changes.set(name, value);
+    setFormEdits(changes);
+    setHasUnsavedChanges(true);
   };
 
   /**
@@ -1067,23 +1095,44 @@ export default function EditorPage() {
   const handleReplaceImageFileChange = (
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
-    const files = e.target.files;
+    const file = e.currentTarget.files?.[0];
     const target = replacingImageTargetRef.current;
     replacingImageTargetRef.current = null;
-    e.target.value = "";
-    if (!files || files.length === 0 || !target) return;
+    e.currentTarget.value = "";
+    const sourceDocument = activeProxyRef.current;
+    if (!file || !target || !sourceDocument) return;
 
-    const file = files[0];
+    const showReadError = (message: string) => {
+      if (activeProxyRef.current === sourceDocument) {
+        setStatusNotice({ type: "error", message });
+      }
+    };
+
     const reader = new FileReader();
-    reader.onload = (loadEvent) => {
-      const rawDataUrl = loadEvent.target?.result as string;
-      if (!rawDataUrl) return;
+    reader.onerror = () => showReadError("Could not read the replacement image.");
+    reader.onload = () => {
+      const rawDataUrl = reader.result;
+      if (typeof rawDataUrl !== "string") {
+        showReadError("Could not read the replacement image.");
+        return;
+      }
 
       const imgEl = new Image();
+      imgEl.onerror = () => showReadError("Could not open the replacement. Choose a valid PNG, JPEG, or WebP image.");
       imgEl.onload = () => {
-        const natW = imgEl.naturalWidth || 100;
-        const natH = imgEl.naturalHeight || 100;
-        const embedDataUrl = toEmbeddableDataUrl(rawDataUrl, file.type, imgEl);
+        if (activeProxyRef.current !== sourceDocument) return;
+        const natW = imgEl.naturalWidth;
+        const natH = imgEl.naturalHeight;
+        let embedDataUrl: string;
+        try {
+          embedDataUrl = toEmbeddableDataUrl(rawDataUrl, file.type, imgEl);
+          if (!/^data:image\/(?:png|jpe?g);base64,/i.test(embedDataUrl)) {
+            throw new Error("Image conversion failed.");
+          }
+        } catch {
+          showReadError("Could not prepare the replacement image for PDF export.");
+          return;
+        }
 
         upsertImageEdit(target, (existing) => {
           const baseBounds = existing ? existing.currentBounds : target.bounds;
@@ -1127,7 +1176,7 @@ export default function EditorPage() {
 
         setStatusNotice({
           type: "success",
-          message: `Replaced image "${target.imageKey}" cleanly (preview updated; Ctrl+Z to undo).`,
+          message: "Image replaced. Use Ctrl+Z to undo.",
         });
       };
       imgEl.src = rawDataUrl;
@@ -1275,6 +1324,8 @@ export default function EditorPage() {
         annotations,
         textEdits,
         imageEdits,
+        ...(formFields.length > 0 && { flattenForms: true }),
+        ...(formEdits.size > 0 && { formEdits }),
       });
 
       const baseName = document.name.replace(/\.[^/.]+$/, "");
@@ -1318,7 +1369,6 @@ export default function EditorPage() {
   ) => {
     if (!rawBytes || !document || pages.length === 0 || isExportingRef.current) return;
 
-    void exportOptions; // Reserved extension point for P17/P18/P19 export presets
     isExportingRef.current = true;
     setIsExporting(true);
     setStatusNotice(null);
@@ -1330,6 +1380,8 @@ export default function EditorPage() {
         annotations,
         textEdits,
         imageEdits,
+        ...(exportOptions.flattenForms && { flattenForms: true }),
+        ...(formEdits.size > 0 && { formEdits }),
       });
 
       const saveResult = await savePdfBytes(exportedBytes, filename);
@@ -1340,7 +1392,7 @@ export default function EditorPage() {
       }
 
       setHasUnsavedChanges(false);
-      const hasContentEdits = textEdits.length > 0 || imageEdits.length > 0;
+      const hasContentEdits = textEdits.length > 0 || imageEdits.length > 0 || formEdits.size > 0;
       setStatusNotice({
         type: "success",
         message: `Successfully exported "${saveResult.filename}" (${pages.length} ${
@@ -1385,6 +1437,7 @@ export default function EditorPage() {
         annotations.length > 0 ||
         textEdits.length > 0 ||
         imageEdits.length > 0 ||
+        formEdits.size > 0 ||
         pages.length !== document.pageCount ||
         pages.some(
           (p, idx) =>
@@ -1398,6 +1451,7 @@ export default function EditorPage() {
             annotations,
             textEdits,
             imageEdits,
+            ...(formEdits.size > 0 && { formEdits, flattenForms: true }),
           })
         : rawBytes;
 
@@ -1443,6 +1497,7 @@ export default function EditorPage() {
         ref={replaceImageInputRef}
         type="file"
         accept="image/png,image/jpeg,image/webp"
+        aria-label="Replacement image file"
         className="hidden"
         onChange={handleReplaceImageFileChange}
       />
@@ -1564,6 +1619,9 @@ export default function EditorPage() {
           activeTool={activeTool}
           toolSettings={toolSettings}
           annotations={annotations}
+          formFields={formFields}
+          formEdits={formEdits}
+          onFormFieldChange={handleFormFieldChange}
           selectedAnnotationId={selectedAnnotationId}
           onSelectAnnotation={handleSelectAnnotationCb}
           selectedTextBlock={selectedTextBlock}
@@ -1634,8 +1692,13 @@ export default function EditorPage() {
             : "document-edited.pdf"
         }
         pageCount={pages.length}
+        formMode={formFields.length > 0
+          ? pages.length === document?.pageCount &&
+            pages.every((page, index) => page.pageIndex === index && page.sourceType !== "blank")
+            ? "editable" : "flattened"
+          : undefined}
         pendingEditsCount={
-          annotations.length + textEdits.length + imageEdits.length
+          annotations.length + textEdits.length + imageEdits.length + formEdits.size
         }
         isExporting={isExporting}
         onConfirmExport={handleConfirmExport}

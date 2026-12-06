@@ -237,6 +237,49 @@ describe("Phase 7.3 — Typography Styling & Font Substitution Export", () => {
     await reopened.destroy();
   });
 
+  it("picks a substitute font when changing the appearance of a Type 3 line", () => {
+    const block: PDFTextBlock = {
+      id: "p0-b0",
+      pageIndex: 0,
+      pageNumber: 1,
+      text: "Sample",
+      bounds: { x: 54, y: 700, width: 25, height: 14 },
+      style: { fontName: "F3", fontFamily: "sans-serif", fontSize: 8.49 },
+      items: [],
+    };
+    const onStyleBlock = vi.fn();
+    render(
+      <TextPropertiesPanel
+        selectedBlock={block}
+        onDeselect={vi.fn()}
+        onStyleBlock={onStyleBlock}
+        capability={{
+          canEditText: false,
+          canDelete: true,
+          canMove: true,
+          canStyle: true,
+          mode: "delete_move_only",
+          useReplacementFontOnEdit: true,
+        }}
+      />
+    );
+    const styleButton = screen.getByRole("button", { name: "Style" });
+    fireEvent.click(styleButton);
+    expect(styleButton.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.blur(screen.getByLabelText("Font size in points"));
+    expect(onStyleBlock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText("Set color Red"));
+    expect(onStyleBlock).toHaveBeenCalledWith(
+      block,
+      expect.objectContaining({ fontFamily: "Helvetica", color: "#dc2626" })
+    );
+    fireEvent.click(screen.getByLabelText("Increase font size"));
+    expect(onStyleBlock).toHaveBeenCalledWith(
+      block,
+      expect.objectContaining({ fontFamily: "Helvetica", fontSize: 9.5 })
+    );
+  });
+
   it("TextPropertiesPanel enables Style controls, supports color/size/font changes, and substitutes subset fonts", () => {
     const onStyleBlock = vi.fn();
     const onEditText = vi.fn();

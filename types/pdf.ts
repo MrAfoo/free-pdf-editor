@@ -67,12 +67,13 @@ export interface TextAnnotation extends BaseAnnotation {
   fontFamily: "Helvetica" | "TimesRoman" | "Courier";
 }
 
-export interface ImageAnnotation extends BaseAnnotation {
+export interface ImageAnnotation extends Omit<BaseAnnotation, "rotation"> {
   type: "image";
   imageDataUrl: string;
   originalWidth: number;
   originalHeight: number;
   aspectRatio: number;
+  rotation?: number; // Clockwise degrees around the center of the overlay.
 }
 
 export interface DrawingAnnotation extends BaseAnnotation {

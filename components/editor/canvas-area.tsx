@@ -42,9 +42,12 @@ import {
 import {
   runAnalyzePageContent,
   runBuildSinglePagePreviewPdf,
+  runExportModifiedPDF,
 } from "@/lib/pdf/worker-client";
 import { Button } from "@/components/ui/button";
 import { AnnotationLayer } from "@/components/editor/annotation-layer";
+import { FormFieldsPanel } from "@/components/editor/form-fields-panel";
+import type { EditorFormField, FormEdits, FormFieldValue } from "@/lib/pdf/form-fields";
 import { ImageLayer } from "@/components/editor/image-layer";
 import { ImagePropertiesPanel } from "@/components/editor/image-properties-panel";
 import { SearchHighlightLayer } from "@/components/editor/search-highlight-layer";
@@ -123,6 +126,9 @@ export interface EditorCanvasAreaProps {
   activeTool: EditorTool;
   toolSettings: ToolSettings;
   annotations: Annotation[];
+  formFields?: EditorFormField[];
+  formEdits?: FormEdits;
+  onFormFieldChange?: (name: string, value: FormFieldValue) => void;
   selectedAnnotationId: string | null;
   onSelectAnnotation: (id: string | null) => void;
   selectedTextBlock?: PDFTextBlock | null;
@@ -157,6 +163,7 @@ export interface EditorCanvasAreaProps {
 const EMPTY_TEXT_EDITS: ExistingTextEdit[] = [];
 const EMPTY_IMAGE_EDITS: ExistingImageEdit[] = [];
 const EMPTY_SEARCH_MATCHES: PdfSearchMatch[] = [];
+const EMPTY_FORM_FIELDS: EditorFormField[] = [];
 
 export function EditorCanvasArea({
   document,
@@ -171,6 +178,9 @@ export function EditorCanvasArea({
   activeTool,
   toolSettings,
   annotations,
+  formFields = EMPTY_FORM_FIELDS,
+  formEdits,
+  onFormFieldChange,
   selectedAnnotationId,
   onSelectAnnotation,
   selectedTextBlock: controlledSelectedBlock,
@@ -238,6 +248,19 @@ export function EditorCanvasArea({
 
   const isDocumentLoaded = !!document && pages.length > 0 && !!pdfDocProxy;
   const currentPage = pages[selectedPageIndex] || pages[0];
+  const currentPageFields = React.useMemo(
+    () => formFields.filter((field) => field.pages.includes(currentPage?.pageIndex)),
+    [formFields, currentPage?.pageIndex]
+  );
+  const currentPageFormEdits = React.useMemo(() => {
+    if (!formEdits?.size) return undefined;
+    const edits = new Map<string, FormFieldValue>();
+    for (const field of currentPageFields) {
+      const value = formEdits.get(field.name);
+      if (value !== undefined) edits.set(field.name, value);
+    }
+    return edits.size ? edits : undefined;
+  }, [formEdits, currentPageFields]);
 
   const effectiveFitMode: CanvasFitMode =
     fitMode ?? (fitToWidth ? "width" : "none");
@@ -483,6 +506,7 @@ export function EditorCanvasArea({
     currentPage,
     currentPageEdits,
     currentPageImageEdits,
+    currentPageFormEdits,
     zoom,
   });
   React.useEffect(() => {
@@ -491,6 +515,7 @@ export function EditorCanvasArea({
       currentPage,
       currentPageEdits,
       currentPageImageEdits,
+      currentPageFormEdits,
       zoom,
     };
   });
@@ -510,7 +535,7 @@ export function EditorCanvasArea({
     const hasStreamEdits =
       currentPage.sourceType !== "blank" &&
       currentPage.pageIndex >= 0 &&
-      (currentPageEdits.length > 0 || currentPageImageEdits.length > 0) &&
+      (currentPageEdits.length > 0 || currentPageImageEdits.length > 0 || !!currentPageFormEdits) &&
       !!rawBytes &&
       rawBytes.byteLength > 0;
     const shouldDebounce =
@@ -571,19 +596,29 @@ export function EditorCanvasArea({
 
         const useMutatedPreview =
           (latest.currentPageEdits.length > 0 ||
-            latest.currentPageImageEdits.length > 0) &&
+            latest.currentPageImageEdits.length > 0 ||
+            !!latest.currentPageFormEdits) &&
           !!latest.rawBytes &&
           latest.rawBytes.byteLength > 0;
 
         if (useMutatedPreview && latest.rawBytes) {
           ensurePdfWorker();
-          const previewBytes = await runBuildSinglePagePreviewPdf(
-            latest.rawBytes,
-            latestPage.pageIndex,
-            latest.currentPageEdits,
-            latestPage.rotation,
-            latest.currentPageImageEdits
-          );
+          const previewBytes = latest.currentPageFormEdits
+            ? await runExportModifiedPDF({
+                originalBytes: latest.rawBytes,
+                pages: [latestPage],
+                textEdits: latest.currentPageEdits,
+                imageEdits: latest.currentPageImageEdits,
+                formEdits: latest.currentPageFormEdits,
+                flattenForms: true,
+              })
+            : await runBuildSinglePagePreviewPdf(
+                latest.rawBytes,
+                latestPage.pageIndex,
+                latest.currentPageEdits,
+                latestPage.rotation,
+                latest.currentPageImageEdits
+              );
           if (
             !isMounted ||
             renderGenerationRef.current !== myGen ||
@@ -672,6 +707,7 @@ export function EditorCanvasArea({
     currentPage,
     currentPageEdits,
     currentPageImageEdits,
+    currentPageFormEdits,
     zoom,
   ]);
 
@@ -907,6 +943,14 @@ export function EditorCanvasArea({
           <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
           <span>{renderError}</span>
         </div>
+      )}
+
+      {currentPageFields.length > 0 && onFormFieldChange && (
+        <FormFieldsPanel
+          fields={currentPageFields}
+          edits={formEdits}
+          onChange={onFormFieldChange}
+        />
       )}
 
       {/* Document Page Canvas Container with Interactive Text & Annotation Layers */}

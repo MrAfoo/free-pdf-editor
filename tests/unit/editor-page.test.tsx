@@ -241,6 +241,51 @@ describe("app/editor/page.tsx — Integration (Undo/Redo, Shortcuts, Unsaved Con
     expect(screen.getByText("Saved Overlay")).toBeTruthy();
   }, 30000);
 
+  it("replaces an embedded image when resetting the picker clears its live file list", async () => {
+    class DecodedImage {
+      naturalWidth = 60;
+      naturalHeight = 30;
+      onload?: () => void;
+
+      set src(_value: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    vi.stubGlobal("Image", DecodedImage);
+    try {
+      const { container } = render(<EditorPage />);
+      await openSamplePdf(container);
+      fireEvent.click(screen.getByTestId("pdf-image-p0-img0"));
+      fireEvent.click(screen.getByRole("button", { name: "Replace Image" }));
+
+      const picker = screen.getByLabelText<HTMLInputElement>("Replacement image file");
+      let chosen: File | undefined = new File(["image"], "replacement.png", { type: "image/png" });
+      const liveList = {
+        get 0() { return chosen; },
+        get length() { return chosen ? 1 : 0; },
+      };
+      Object.defineProperty(picker, "files", { get: () => liveList });
+      Object.defineProperty(picker, "value", { set: () => { chosen = undefined; } });
+      fireEvent.change(picker);
+      expect(await screen.findByText("Image replaced. Use Ctrl+Z to undo.")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: /Export PDF/i }));
+      fireEvent.click(await screen.findByRole("button", { name: /^Save PDF$/i }));
+      await waitFor(() => expect(mockExportModifiedPDF).toHaveBeenCalledWith(
+        expect.objectContaining({
+          imageEdits: [expect.objectContaining({
+            imageId: sampleImage.id,
+            replacementDataUrl: "data:image/png;base64,aW1hZ2U=",
+            replacementNaturalWidth: 60,
+            replacementNaturalHeight: 30,
+          })],
+        })
+      ));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("handles keyboard shortcuts, unsaved-changes confirmation, and export flow (success & failure)", async () => {
     const { container } = render(<EditorPage />);
     await openSamplePdf(container, "contract.pdf");

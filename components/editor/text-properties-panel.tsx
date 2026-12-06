@@ -292,15 +292,28 @@ function TextPropertiesPanelContent({
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={onDeselect}
-          title="Deselect text block (Esc)"
-          aria-label="Close text properties"
-          className="p-1 rounded-md text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
-        >
-          <X className="w-4 h-4" />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={!canStyle}
+            onClick={handleToggleStyle}
+            aria-expanded={isStyleOpen}
+            title={canStyle ? "Change font, size, and color" : capability?.reason}
+            className="inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-blue-700 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-300 dark:hover:bg-blue-950/40"
+          >
+            <Palette className="size-3" aria-hidden="true" />
+            <span>Style</span>
+          </button>
+          <button
+            type="button"
+            onClick={onDeselect}
+            title="Deselect text block (Esc)"
+            aria-label="Close text properties"
+            className="p-1 rounded-md text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
       </div>
 
       {/* Capability Notice / Unsupported or Subset Warning */}
@@ -314,7 +327,8 @@ function TextPropertiesPanelContent({
         </div>
       )}
 
-      {capability?.mode !== "unsupported" && capability?.fontWarning && (
+      {capability?.mode !== "unsupported" && capability?.fontWarning &&
+        !(capability.useReplacementFontOnEdit && hasFontSubstitution) && (
         <div
           role="status"
           className="mb-3 flex items-start gap-2 p-2 rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900 text-[11px] text-amber-800 dark:text-amber-300"
@@ -322,6 +336,16 @@ function TextPropertiesPanelContent({
           <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
           <span>{capability.fontWarning}</span>
         </div>
+      )}
+
+      {isStyleOpen && canStyle && onStyleBlock && (
+        <TypographyToolbar
+          selectedBlock={selectedBlock}
+          currentText={isEditingText ? draftText : currentText}
+          currentStyle={activeStyle}
+          capability={capability}
+          onApplyStyle={(styleUpdate) => onStyleBlock(selectedBlock, styleUpdate)}
+        />
       )}
 
       {/* Selected Text Preview or Inline Text Editor */}
@@ -511,17 +535,6 @@ function TextPropertiesPanelContent({
         </div>
       )}
 
-      {/* Phase 7.3 Typography Controls */}
-      {isStyleOpen && canStyle && onStyleBlock && (
-        <TypographyToolbar
-          selectedBlock={selectedBlock}
-          currentText={isEditingText ? draftText : currentText}
-          currentStyle={activeStyle}
-          capability={capability}
-          onApplyStyle={(styleUpdate) => onStyleBlock(selectedBlock, styleUpdate)}
-        />
-      )}
-
       {/* Typography & Position Metadata Grid */}
       <div className="grid grid-cols-2 gap-1.5 sm:gap-2 mb-2.5 sm:mb-3 text-xs">
         {/* Font Family + Detected Color Swatch */}
@@ -661,32 +674,6 @@ function TextPropertiesPanelContent({
               <span>Revert</span>
             </button>
           )}
-
-          <button
-            type="button"
-            disabled={!canStyle}
-            onClick={handleToggleStyle}
-            title={
-              canStyle
-                ? "Font substitution, size, color, and bold/italic"
-                : capability?.reason || "Typography & font substitution (Phase 7.3)"
-            }
-            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium transition-colors ${
-              canStyle
-                ? isStyleOpen
-                  ? "bg-blue-600 text-white"
-                  : "bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-200 dark:hover:bg-neutral-700"
-                : "bg-neutral-100 dark:bg-neutral-800 text-neutral-400 dark:text-neutral-500 cursor-not-allowed opacity-75"
-            }`}
-          >
-            <Palette className="w-3 h-3" />
-            <span>Style</span>
-            {!onStyleBlock && (
-              <span className="text-[9px] px-1 py-0.2 bg-neutral-200 dark:bg-neutral-700 rounded-sm">
-                7.3
-              </span>
-            )}
-          </button>
 
           <button
             type="button"

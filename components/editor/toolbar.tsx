@@ -185,7 +185,7 @@ export function EditorToolbar({
                 )}
               >
                 <Icon className="w-4 h-4" />
-                <span className="hidden lg:inline">{t.label.split(" ")[0]}</span>
+                <span className="hidden lg:inline">{t.id === "copy" ? t.label : t.label.split(" ")[0]}</span>
               </button>
             );
           })}

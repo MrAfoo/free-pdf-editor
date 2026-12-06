@@ -22,6 +22,7 @@ export interface ExportDialogProps {
   defaultFilename: string;
   pageCount: number;
   pendingEditsCount: number;
+  formMode?: "editable" | "flattened";
   isExporting?: boolean;
   onConfirmExport: (filename: string, options: PdfExportOptions) => Promise<void> | void;
 }
@@ -32,20 +33,20 @@ export function ExportDialog({
   defaultFilename,
   pageCount,
   pendingEditsCount,
+  formMode,
   isExporting = false,
   onConfirmExport,
 }: ExportDialogProps) {
   const [prevOpen, setPrevOpen] = React.useState(open);
   const [filenameDraft, setFilenameDraft] = React.useState(defaultFilename);
-  const [exportOptions] = React.useState<PdfExportOptions>(() => ({
-    // Extension point for future export features (compressionPreset, linearize, pdfA, password)
-  }));
+  const [flattenForms, setFlattenForms] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
 
   if (prevOpen !== open) {
     setPrevOpen(open);
     if (open) {
       setFilenameDraft(defaultFilename);
+      setFlattenForms(false);
     }
   }
 
@@ -72,7 +73,8 @@ export function ExportDialog({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!sanitized.valid || isExporting) return;
-    await onConfirmExport(sanitized.filename, exportOptions);
+    await onConfirmExport(sanitized.filename, formMode === "flattened" || (formMode === "editable" && flattenForms)
+      ? { flattenForms: true } : {});
   };
 
   return (
@@ -142,6 +144,22 @@ export function ExportDialog({
             </p>
           )}
         </div>
+
+        {formMode === "editable" && (
+          <label className="flex items-start gap-2 text-sm">
+            <input className="mt-1" type="checkbox" checked={flattenForms}
+              onChange={(event) => setFlattenForms(event.currentTarget.checked)} disabled={isExporting}
+            />
+            <span>Flatten form fields <span className="block text-xs text-neutral-600 dark:text-neutral-400">
+              Save the field values as fixed page content.
+            </span></span>
+          </label>
+        )}
+        {formMode === "flattened" && (
+          <p className="text-xs text-neutral-600 dark:text-neutral-400">
+            Reordered, added, or removed pages require form fields to be saved as fixed page content.
+          </p>
+        )}
 
         <DialogFooter>
           <Button

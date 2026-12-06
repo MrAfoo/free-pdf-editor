@@ -5,7 +5,7 @@ Synthetic PDFs (no private data). Each targets a known weak spot of the editor.
 | File | What it tests | Expected behavior |
 |---|---|---|
 | scanned-image-only.pdf | image-only page, slight skew, noise | loads; zero text blocks; future OCR target |
-| form-acroform.pdf | AcroForm: 3 text fields (1 multiline), checkbox, radio group (3), dropdown | loads; fields listed once P15 exists |
+| form-acroform.pdf | AcroForm: 3 text fields (1 multiline), checkbox, radio group (3), dropdown | fills, saves as an editable form, and flattens to page content |
 | encrypted-password-corpus123.pdf | AES-256 encrypted | **password: corpus123**. Opens only with password (P19). Before P19: clean "password required" error, never a crash |
 | broken-truncated.pdf | valid PDF cut at ~55% | clean error before repair (P20); recoverable by qpdf |
 | multi-column-paper.pdf | two-column layout, 2 pages | text blocks must not merge across columns |

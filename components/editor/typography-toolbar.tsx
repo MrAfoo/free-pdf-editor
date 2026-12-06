@@ -185,20 +185,21 @@ export function TypographyToolbar({
     });
   };
 
+  const applyAppearance = (update: Pick<ExistingTextStyleEdit, "fontSize" | "color">) => {
+    const substitution = capability?.useReplacementFontOnEdit && effectiveFamily === "__original__"
+      ? { fontFamily: ensureSubstitutionFamily(), isBold: effectiveBold, isItalic: effectiveItalic }
+      : undefined;
+    onApplyStyle({ ...currentStyle, ...substitution, ...update });
+  };
+
   const commitSize = (rawNum: number) => {
     const clamped = Math.max(4, Math.min(144, Number(rawNum.toFixed(1))));
     setSizeDraftState(null);
-    onApplyStyle({
-      ...currentStyle,
-      fontSize: clamped,
-    });
+    if (clamped !== Number(effectiveSize.toFixed(1))) applyAppearance({ fontSize: clamped });
   };
 
   const handleColorSelect = (hex: string) => {
-    onApplyStyle({
-      ...currentStyle,
-      color: hex,
-    });
+    if (hex !== effectiveColor) applyAppearance({ color: hex });
   };
 
   const handleAutoSubstitute = () => {
@@ -270,7 +271,9 @@ export function TypographyToolbar({
       {showSubstitutionBanner && (
         <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-md bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 text-[11px] text-blue-900 dark:text-blue-200">
           <span>
-            This block uses an embedded/subset PDF font. Substitute a full-coverage font to unlock arbitrary characters cleanly.
+            {capability?.useReplacementFontOnEdit
+              ? "Changing this line’s size or color will use a substitute font. You can also choose a font below."
+              : "The embedded font may support only some characters. Choose a substitute font for broader character coverage."}
           </span>
           <button
             type="button"

@@ -5,6 +5,7 @@ import { downloadPdfBytes } from "@/lib/pdf/export-pdf";
  * PDF/A archival profile, encryption/permissions). Passed through ExportDialog -> export pipeline.
  */
 export interface PdfExportOptions {
+  flattenForms?: boolean;
   compressionPreset?: "none" | "screen" | "ebook" | "printer";
   linearize?: boolean;
   pdfA?: boolean;

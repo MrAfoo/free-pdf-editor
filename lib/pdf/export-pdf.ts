@@ -2,7 +2,6 @@ import {
   PDFDocument,
   degrees,
   rgb,
-  StandardFonts,
   type PDFFont,
 } from "pdf-lib";
 import JSZip from "jszip";
@@ -16,11 +15,15 @@ import {
   DrawingAnnotation,
   HighlightAnnotation,
 } from "@/types/pdf";
-import { hexToRgb } from "@/lib/pdf/annotations";
+import { hexToRgb, normalizeImageRotation, rotateOffset } from "@/lib/pdf/annotations";
+import { getTextBoxFont, layoutTextBox } from "@/lib/pdf/text-box-layout";
+import { prepareFormForExport } from "@/lib/pdf/fill-form";
+import type { FormEdits } from "@/lib/pdf/form-fields";
 import { matchesPageKey } from "@/lib/pdf/page-operations";
 import {
   applyImageEditsToPageAsync,
   applyTextEditsToPageAsync,
+  embedImageDataUrl,
 } from "@/lib/pdf/editing-engine";
 
 export interface ExportPdfOptions {
@@ -29,6 +32,8 @@ export interface ExportPdfOptions {
   annotations?: Annotation[];
   textEdits?: ExistingTextEdit[];
   imageEdits?: ExistingImageEdit[];
+  formEdits?: FormEdits;
+  flattenForms?: boolean;
 }
 
 /**
@@ -45,6 +50,8 @@ export async function exportModifiedPDF(
     annotations = [],
     textEdits = [],
     imageEdits = [],
+    formEdits,
+    flattenForms = false,
   } = options;
 
   if (!originalBytes || originalBytes.byteLength === 0) {
@@ -61,20 +68,25 @@ export async function exportModifiedPDF(
     ignoreEncryption: false,
   });
 
-  // Create target PDF
-  const newPdfDoc = await PDFDocument.create();
+  const hasOriginalPageOrder =
+    activePages.length === sourcePdfDoc.getPageCount() &&
+    activePages.every((page, index) => page.pageIndex === index && page.sourceType !== "blank");
+  const canKeepForm = await prepareFormForExport(
+    sourcePdfDoc,
+    formEdits,
+    flattenForms || (!hasOriginalPageOrder && Boolean(formEdits?.size))
+  );
+  // Copying pages does not copy the catalog's AcroForm. Keep the source page
+  // tree when saving an editable form with the original page structure.
+  const keepSourcePages = hasOriginalPageOrder && canKeepForm;
+  const newPdfDoc = keepSourcePages ? sourcePdfDoc : await PDFDocument.create();
 
   // Font cache for standard PDF fonts
   const fontCache = new Map<string, PDFFont>();
   const getStandardFont = async (
     fontFamily: "Helvetica" | "TimesRoman" | "Courier" = "Helvetica"
   ): Promise<PDFFont> => {
-    let fontName: StandardFonts = StandardFonts.Helvetica;
-    if (fontFamily === "TimesRoman") {
-      fontName = StandardFonts.TimesRoman;
-    } else if (fontFamily === "Courier") {
-      fontName = StandardFonts.Courier;
-    }
+    const fontName = getTextBoxFont(fontFamily);
 
     if (!fontCache.has(fontName)) {
       const embedded = await newPdfDoc.embedFont(fontName);
@@ -95,7 +107,7 @@ export async function exportModifiedPDF(
   }
 
   const batchCopied =
-    batchIndices.length > 0
+    !keepSourcePages && batchIndices.length > 0
       ? await newPdfDoc.copyPages(sourcePdfDoc, batchIndices)
       : [];
   const firstCopyBySourceIndex = new Map<number, (typeof batchCopied)[number]>();
@@ -110,7 +122,9 @@ export async function exportModifiedPDF(
       pageState.sourceType === "blank" || pageState.pageIndex < 0;
 
     let copiedPage;
-    if (isBlankPage) {
+    if (keepSourcePages) {
+      copiedPage = sourcePdfDoc.getPage(pageState.pageIndex);
+    } else if (isBlankPage) {
       copiedPage = newPdfDoc.addPage([
         pageState.dimensions.width || 612,
         pageState.dimensions.height || 792,
@@ -170,24 +184,12 @@ export async function exportModifiedPDF(
             const textAnnot = annot as TextAnnotation;
             const font = await getStandardFont(textAnnot.fontFamily);
             const colorRgb = hexToRgb(textAnnot.color || "#000000");
-            const lines = (textAnnot.text || "").split("\n");
-            const fontSize = textAnnot.fontSize || 16;
-            const lineHeight = fontSize * 1.25;
-
-            // In PDF coords, annot.y is the bottom-left of the text bounding box.
-            // Baseline of line 0 is at (annot.y + annot.height - fontSize)
-            const topBaseline =
-              textAnnot.height > fontSize
-                ? textAnnot.y + textAnnot.height - fontSize
-                : textAnnot.y;
-
-            for (let l = 0; l < lines.length; l++) {
-              const line = lines[l];
-              if (line.length > 0) {
-                copiedPage.drawText(line, {
+            for (const line of layoutTextBox(textAnnot)) {
+              if (line.text.length > 0) {
+                copiedPage.drawText(line.text, {
                   x: textAnnot.x,
-                  y: topBaseline - l * lineHeight,
-                  size: fontSize,
+                  y: textAnnot.y + textAnnot.height - line.baseline,
+                  size: textAnnot.fontSize || 16,
                   font,
                   color: rgb(colorRgb.r, colorRgb.g, colorRgb.b),
                 });
@@ -198,36 +200,18 @@ export async function exportModifiedPDF(
 
           case "image": {
             const imageAnnot = annot as ImageAnnotation;
-            if (imageAnnot.imageDataUrl) {
-              const match = imageAnnot.imageDataUrl.match(
-                /^data:(image\/[a-zA-Z+]+);base64,(.+)$/
-              );
-              if (match) {
-                const mime = match[1].toLowerCase();
-                const base64Data = match[2];
-                const binaryStr = atob(base64Data);
-                const bytes = new Uint8Array(binaryStr.length);
-                for (let b = 0; b < binaryStr.length; b++) {
-                  bytes[b] = binaryStr.charCodeAt(b);
-                }
-
-                let embeddedImage;
-                if (mime.includes("png")) {
-                  embeddedImage = await newPdfDoc.embedPng(bytes);
-                } else {
-                  embeddedImage = await newPdfDoc.embedJpg(bytes);
-                }
-
-                if (embeddedImage) {
-                  copiedPage.drawImage(embeddedImage, {
-                    x: imageAnnot.x,
-                    y: imageAnnot.y,
-                    width: imageAnnot.width,
-                    height: imageAnnot.height,
-                  });
-                }
-              }
-            }
+            if (!imageAnnot.imageDataUrl) break;
+            const embeddedImage = await embedImageDataUrl(newPdfDoc, imageAnnot.imageDataUrl);
+            const { x, y, width, height } = imageAnnot;
+            const angle = -normalizeImageRotation(imageAnnot.rotation ?? 0);
+            const origin = rotateOffset({ x: -width / 2, y: -height / 2 }, angle);
+            copiedPage.drawImage(embeddedImage, {
+              x: x + width / 2 + origin.x,
+              y: y + height / 2 + origin.y,
+              width,
+              height,
+              rotate: degrees(angle),
+            });
             break;
           }
 
@@ -282,13 +266,13 @@ export async function exportModifiedPDF(
     copiedPage.setRotation(degrees(pageState.rotation));
 
     // addPage() already inserted blank pages into newPdfDoc; copied pages must be appended
-    if (!isBlankPage) {
+    if (!isBlankPage && !keepSourcePages) {
       newPdfDoc.addPage(copiedPage);
     }
   }
 
   // Save the result
-  return await newPdfDoc.save();
+  return await newPdfDoc.save({ updateFieldAppearances: false });
 }
 
 /**

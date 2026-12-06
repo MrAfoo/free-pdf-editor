@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Trash2, Move, Type, Check, X } from "lucide-react";
+import { Trash2, Move, RotateCw, Type, Check, X } from "lucide-react";
 import {
   Annotation,
   EditorTool,
@@ -10,7 +10,6 @@ import {
   PageSourceType,
   Point,
   TextAnnotation,
-  ImageAnnotation,
   DrawingAnnotation,
   HighlightAnnotation,
   ToolSettings,
@@ -24,9 +23,12 @@ import {
   computeResizedScreenRect,
   generateAnnotationId,
   getAnnotationTimestamp,
+  normalizeImageRotation,
+  rotateOffset,
   Rect,
   ResizeCornerMode,
 } from "@/lib/pdf/annotations";
+import { layoutTextBox, textBoxCssFonts } from "@/lib/pdf/text-box-layout";
 
 type AnnotationDragMode = "move" | ResizeCornerMode;
 
@@ -422,6 +424,42 @@ export function AnnotationLayer({
           ? Math.max(18, 22 * zoom)
           : Math.max(12, 12 * zoom);
 
+      if (dragSession.annot.type === "image") {
+        const angle = rotation + (dragSession.annot.rotation ?? 0);
+        if (angle % 360) {
+          const width = dragSession.annot.width * zoom;
+          const height = dragSession.annot.height * zoom;
+          const localDelta = rotateOffset({ x: dx, y: dy }, -angle);
+          const resized = computeResizedScreenRect(
+            dragSession.mode,
+            { x: -width / 2, y: -height / 2, width, height },
+            localDelta.x,
+            localDelta.y,
+            effectiveLock,
+            minPx
+          );
+          const shift = rotateOffset({
+            x: resized.x + resized.width / 2,
+            y: resized.y + resized.height / 2,
+          }, angle);
+          const center = screenToPdfCoordinates({
+            x: dragSession.startScreenRect.x + dragSession.startScreenRect.width / 2 + shift.x,
+            y: dragSession.startScreenRect.y + dragSession.startScreenRect.height / 2 + shift.y,
+          }, transformOpts);
+          return {
+            moved,
+            dx,
+            dy,
+            rect: pdfRectToScreenRect({
+              x: center.x - resized.width / zoom / 2,
+              y: center.y - resized.height / zoom / 2,
+              width: resized.width / zoom,
+              height: resized.height / zoom,
+            }, transformOpts),
+          };
+        }
+      }
+
       return {
         moved,
         dx,
@@ -509,7 +547,7 @@ export function AnnotationLayer({
       window.removeEventListener("pointerup", handleWindowUp);
       window.removeEventListener("pointercancel", handleWindowUp);
     };
-  }, [dragSession, onUpdateAnnotation, transformOpts, zoom]);
+  }, [dragSession, onUpdateAnnotation, rotation, transformOpts, zoom]);
 
   /**
    * Start moving or resizing an annotation
@@ -722,6 +760,39 @@ export function AnnotationLayer({
           activeTool === "select" &&
           editingTextId !== annot.id &&
           (annot.type === "image" || annot.type === "text");
+        const imageAngle = annot.type === "image" ? normalizeImageRotation(annot.rotation ?? 0) : 0;
+        const surfaceStyle: React.CSSProperties = {
+          width: previewPdfRect.width * zoom,
+          height: previewPdfRect.height * zoom,
+          transform: `translate(-50%, -50%) rotate(${rotation + imageAngle}deg)`,
+        };
+        const outline = isSelected
+          ? "ring-2 ring-blue-500 ring-offset-1 rounded-xs"
+          : "hover:ring-1 hover:ring-blue-300 rounded-xs";
+        const handles = canResize && RESIZE_CORNERS.map((corner) => (
+          <span
+            key={corner.mode}
+            data-resize-handle="true"
+            role="slider"
+            aria-label={corner.label}
+            aria-valuemin={12}
+            aria-valuemax={2000}
+            aria-valuenow={Math.round(previewPdfRect.width)}
+            tabIndex={0}
+            onPointerDown={(e) => handleStartInteraction(e, annot, corner.mode)}
+            onClick={(e) => e.stopPropagation()}
+            style={{ touchAction: dragSession?.annot.id === annot.id ? "none" : undefined }}
+            className={`absolute ${corner.posClass} ${corner.cursorClass} w-3 h-3 bg-blue-600 hover:bg-blue-700 rounded-full border-2 border-white shadow-sm z-30`}
+          />
+        ));
+        const textLines = annot.type === "text" && editingTextId !== annot.id
+          ? layoutTextBox({ ...annot, ...previewPdfRect })
+          : [];
+        const setImageRotation = (angle: number) => {
+          if (annot.type !== "image" || !Number.isFinite(angle)) return;
+          const next = normalizeImageRotation(angle);
+          if (imageAngle !== next) onUpdateAnnotation({ ...annot, rotation: next });
+        };
 
         return (
           <div
@@ -750,40 +821,15 @@ export function AnnotationLayer({
               height: `${screenRect.height}px`,
               touchAction: dragSession?.annot.id === annot.id ? "none" : undefined,
             }}
-            className={`absolute group select-none pointer-events-auto ${
+            className={`absolute group select-none ${annot.type === "image" ? "pointer-events-none" : "pointer-events-auto"} ${
               activeTool === "select"
                 ? "cursor-move"
                 : activeTool === "text" && annot.type === "text"
                 ? "cursor-text"
                 : ""
-            } ${
-              isSelected
-                ? "ring-2 ring-blue-500 ring-offset-1 rounded-xs"
-                : "hover:ring-1 hover:ring-blue-300 rounded-xs"
-            }`}
+            } ${annot.type === "image" ? "" : outline}`}
           >
-            {/* Corner Resize Handles for Selected Image and Text Overlays */}
-            {canResize &&
-              RESIZE_CORNERS.map((corner) => (
-                <span
-                  key={corner.mode}
-                  data-resize-handle="true"
-                  role="slider"
-                  aria-label={corner.label}
-                  aria-valuemin={12}
-                  aria-valuemax={2000}
-                  aria-valuenow={Math.round(previewPdfRect.width)}
-                  tabIndex={0}
-                  onPointerDown={(e) =>
-                    handleStartInteraction(e, annot, corner.mode)
-                  }
-                  onClick={(e) => e.stopPropagation()}
-                  style={{
-                    touchAction: dragSession?.annot.id === annot.id ? "none" : undefined,
-                  }}
-                  className={`absolute ${corner.posClass} ${corner.cursorClass} w-3 h-3 bg-blue-600 hover:bg-blue-700 rounded-full border-2 border-white shadow-sm z-30`}
-                />
-              ))}
+            {annot.type === "text" && handles}
 
             {/* TEXT ANNOTATION */}
             {annot.type === "text" && (
@@ -861,15 +907,25 @@ export function AnnotationLayer({
                         ? "Click to edit text"
                         : "Double-click or click Edit to modify text"
                     }
-                    style={{
-                      fontSize: `${(annot as TextAnnotation).fontSize * zoom}px`,
-                      color: (annot as TextAnnotation).color,
-                      fontFamily: (annot as TextAnnotation).fontFamily,
-                      lineHeight: 1.25,
-                    }}
-                    className="w-full h-full whitespace-pre-wrap break-words select-none p-0.5"
+                    className="absolute left-1/2 top-1/2 select-none"
+                    style={surfaceStyle}
                   >
-                    {(annot as TextAnnotation).text}
+                    <svg
+                      role="img"
+                      aria-label={annot.text}
+                      className="w-full h-full overflow-visible"
+                      viewBox={`0 0 ${previewPdfRect.width} ${previewPdfRect.height}`}
+                      fill={annot.color}
+                      fontFamily={textBoxCssFonts[annot.fontFamily]}
+                      fontSize={annot.fontSize || 16}
+                      style={{ whiteSpace: "pre" }}
+                    >
+                      {textLines.map((line, index) => (
+                        <text key={index} x={0} y={line.baseline} textLength={line.width || undefined} lengthAdjust="spacingAndGlyphs">
+                          {line.text}
+                        </text>
+                      ))}
+                    </svg>
                   </div>
                 )}
               </div>
@@ -888,14 +944,23 @@ export function AnnotationLayer({
 
             {/* IMAGE ANNOTATION */}
             {annot.type === "image" && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={(annot as ImageAnnotation).imageDataUrl}
-                alt="Overlay Image"
-                draggable={false}
-                onDragStart={(e) => e.preventDefault()}
-                className="w-full h-full object-fill pointer-events-none select-none"
-              />
+              <div
+                className={`absolute left-1/2 top-1/2 pointer-events-auto ${outline}`}
+                style={{
+                  ...surfaceStyle,
+                  touchAction: dragSession?.annot.id === annot.id ? "none" : undefined,
+                }}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={annot.imageDataUrl}
+                  alt="Overlay Image"
+                  draggable={false}
+                  onDragStart={(e) => e.preventDefault()}
+                  className="w-full h-full object-fill pointer-events-none select-none"
+                />
+                {handles}
+              </div>
             )}
 
             {/* Selected Annotation Actions Floating Bar */}
@@ -903,7 +968,7 @@ export function AnnotationLayer({
               <div
                 className={`absolute ${
                   posY < 36 ? "top-full mt-1.5" : "-top-8"
-                } left-0 z-30 flex items-center gap-1 bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 shadow-md rounded-md p-1 cursor-move whitespace-nowrap`}
+                } left-0 z-30 flex items-center gap-1 bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 shadow-md rounded-md p-1 cursor-move whitespace-nowrap pointer-events-auto`}
                 onClick={(e) => e.stopPropagation()}
                 onPointerDown={(e) => {
                   if (activeTool === "select") {
@@ -919,6 +984,40 @@ export function AnnotationLayer({
                       )}pt`
                     : annot.type}
                 </span>
+
+                {annot.type === "image" && activeTool === "select" && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setImageRotation(imageAngle + 90)}
+                      title="Rotate image clockwise 90°"
+                      aria-label="Rotate image clockwise 90 degrees"
+                      className="grid size-6 place-items-center rounded-sm text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/40"
+                    >
+                      <RotateCw className="size-3.5" aria-hidden="true" />
+                    </button>
+                    <label className="flex cursor-default items-center gap-0.5 text-xs">
+                      <input
+                        key={imageAngle}
+                        type="number"
+                        step="any"
+                        defaultValue={imageAngle}
+                        aria-label="Image rotation in degrees"
+                        onBlur={(e) => {
+                          setImageRotation(e.currentTarget.valueAsNumber);
+                          e.currentTarget.value = String(normalizeImageRotation(
+                            Number.isFinite(e.currentTarget.valueAsNumber) ? e.currentTarget.valueAsNumber : imageAngle
+                          ));
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") e.currentTarget.blur();
+                        }}
+                        className="w-14 rounded border border-neutral-300 bg-white px-1 py-0.5 dark:border-neutral-700 dark:bg-neutral-950"
+                      />
+                      <span aria-hidden="true">°</span>
+                    </label>
+                  </>
+                )}
 
                 {annot.type === "text" && (
                   <button

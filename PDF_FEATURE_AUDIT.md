@@ -1,7 +1,7 @@
 # PDF Feature Audit & Implementation Roadmap
 
-**Audit Date:** 2026-11-27  
-**Repository Root:** `f:\vs\Projects\pdf`  
+**Audit scope:** P01–P11, text-box layout and image-overlay changes, and AcroForm filling.
+
 **Constraint:** Strictly client-side / browser-local architecture (zero server uploads, zero external API calls with document bytes).
 
 ---
@@ -18,54 +18,45 @@ From `package.json` and `next.config.ts`:
   - `@pdf-lib/fontkit` `^1.1.1` (TTF/OTF embedding, bundled Liberation Sans fonts in `public/fonts/`)
 - **Testing & Quality:** `typescript` `^5`, `eslint` `^9` (`eslint-config-next` `16.4.3`), `vitest` `^4.1.12`, `@vitejs/plugin-react` `^4.7.0`, `jsdom` `^27.0.1`, `@testing-library/react` `^16.3.3`, `@testing-library/dom` `^10.4.2`
 
-### 1.2 Verification Commands Executed (Current Checkout)
-| Command | Result | Details |
-|---|---|---|
-| `npx tsc --noEmit` | **PASS** (exit 0) | 0 TypeScript errors (`strict: true`) |
-| `npm run lint` | **PASS** (exit 0) | 0 ESLint errors, 0 warnings |
-| `npx vitest run` | **PASS** (exit 0) | **26 test files passed, 147 tests passed** in jsdom |
+### 1.2 Verification
+
+The regression suites cover search, bookmarks, text copying, export, print, page management, PDF-to-images, theme and mobile behavior, and overlay editing. Section 5.4 lists the relevant suites.
 
 ### 1.3 Network & Storage Privacy Check
-Grep across `app/`, `components/`, and `lib/` for `fetch(`, `XMLHttpRequest`, `sendBeacon`, `http://`, `https://`, analytics trackers, and persistence APIs (`localStorage`, `sessionStorage`, `indexedDB`, `new Worker`):
-- **Zero** `XMLHttpRequest`, **zero** `sendBeacon`, **zero** third-party URLs or analytics scripts, **zero** `localStorage`/`sessionStorage`/`indexedDB` document persistence.
-- The only `fetch(url)` call in source code is `lib/pdf/font-manager.ts:138` (`loadLiberationSansFont`), which loads local static assets from `/fonts/LiberationSans-*.ttf`.
-- PDF.js initializes its worker from local static file `/pdf.worker.min.mjs` (`lib/pdf/load-pdf.ts:31`).
-- Fonts in `app/layout.tsx` use Next.js `next/font/google` (`Geist`, `Geist_Mono`), which self-hosts font files during Next.js build rather than streaming user data.
+
+PDF parsing, editing, thumbnails, and export run locally. PDF.js loads its worker from the app, and the editing worker processes PDF data in the browser. Liberation Sans loads from the app's static assets. Theme preferences use local storage.
+
+Vercel Web Analytics measures visits and page views. PDF bytes, text, filenames, and document metadata stay in the browser. Geist and Geist Mono are fetched by Next.js at build time.
 
 ### 1.4 Complete Application Map
 
 #### Routes (`app/`)
-- `/` ([app/page.tsx](file:///f:/vs/Projects/pdf/app/page.tsx)) — Landing page, prominent `Dropzone`, `GlobalDropOverlay`, tool directory (`ToolCard`s), privacy pillars
-- `/editor` ([app/editor/page.tsx](file:///f:/vs/Projects/pdf/app/editor/page.tsx)) — Interactive PDF editor workspace (`EditorTopBar`, `EditorToolbar`, `EditorSidebar`, `EditorCanvasArea`, `GlobalDropOverlay`)
-- `/tools/merge` ([app/tools/merge/page.tsx](file:///f:/vs/Projects/pdf/app/tools/merge/page.tsx)) — Multi-PDF upload, queue reordering, and local merge export
-- `/tools/split` ([app/tools/split/page.tsx](file:///f:/vs/Projects/pdf/app/tools/split/page.tsx)) — Thumbnail selection & page-range extraction (`1-3, 5, 8-10`)
-- `/tools/images-to-pdf` ([app/tools/images-to-pdf/page.tsx](file:///f:/vs/Projects/pdf/app/tools/images-to-pdf/page.tsx)) — PNG/JPEG/WebP conversion with A4/Letter/Fit, orientation, margins
-- `/privacy` ([app/privacy/page.tsx](file:///f:/vs/Projects/pdf/app/privacy/page.tsx)) — Local processing architecture & privacy policy page
+- `/` ([app/page.tsx](app/page.tsx)) — Landing page, prominent `Dropzone`, `GlobalDropOverlay`, tool directory (`ToolCard`s), privacy pillars
+- `/editor` ([app/editor/page.tsx](app/editor/page.tsx)) — Interactive PDF editor workspace (`EditorTopBar`, `EditorToolbar`, `EditorSidebar`, `EditorCanvasArea`, `GlobalDropOverlay`)
+- `/tools/merge` ([app/tools/merge/page.tsx](app/tools/merge/page.tsx)) — Multi-PDF upload, queue reordering, and local merge export
+- `/tools/split` ([app/tools/split/page.tsx](app/tools/split/page.tsx)) — Ranges, odd/even presets, and splitting into individual pages or fixed-size chunks with ZIP output (`1-3, 5, 8-10`)
+- `/tools/images-to-pdf` ([app/tools/images-to-pdf/page.tsx](app/tools/images-to-pdf/page.tsx)) — PNG/JPEG/WebP conversion with A4/Letter/Fit, orientation, margins
+- `/tools/pdf-to-images` ([app/tools/pdf-to-images/page.tsx](app/tools/pdf-to-images/page.tsx)) — Selected pages to PNG or JPEG at 72, 150, or 300 DPI, with ZIP output for multiple images
+- `/privacy` ([app/privacy/page.tsx](app/privacy/page.tsx)) — Local processing architecture & privacy policy page
 
 #### Major Components (`components/`)
 - **Editor:** `EditorTopBar` (`top-bar.tsx`), `EditorToolbar` (`toolbar.tsx`), `EditorSidebar` (`sidebar.tsx`), `EditorCanvasArea` (`canvas-area.tsx`), `ImageLayer` (`image-layer.tsx`), `ImagePropertiesPanel` (`image-properties-panel.tsx`), `TextLayer` (`text-layer.tsx`), `TextPropertiesPanel` (`text-properties-panel.tsx`), `TypographyToolbar` (`typography-toolbar.tsx`), `AnnotationLayer` (`annotation-layer.tsx`)
 - **Layout & Navigation:** `Header` (`components/layout/header.tsx`), `Footer` (`components/layout/footer.tsx`), `ToolCard` (`components/tools/tool-card.tsx`)
 - **Upload & UI Primitives:** `Dropzone` (`dropzone.tsx`), `GlobalDropOverlay` (`global-drop-overlay.tsx`), `Button`, `Badge`, `Dialog` (+ `DialogHeader`, `DialogTitle`, `DialogDescription`, `DialogFooter`, `DialogCloseButton`), `StatusMessage`
 
-#### Editor Tools & Toolbar Actions (`components/editor/toolbar.tsx` & `top-bar.tsx`)
-- **Tools (`EditorTool`):**
-  1. `select` ("Select" — select & edit PDF text blocks, embedded PDF images, and overlay annotations)
-  2. `hand` ("Pan Hand" — cursor-grab mode; note: canvas relies on native overflow scrollbars rather than pointer drag-to-pan)
-  3. `text` ("Text Overlay" — place floating `TextAnnotation` with font family, size, color)
-  4. `image` ("Image Overlay" — opens file picker `image/png,image/jpeg,image/webp` for `ImageAnnotation`)
-  5. `draw` ("Freehand Pen" — stroke width `2..8px`, color palette)
-  6. `highlight` ("Highlight" — translucent highlight rectangle, opacity `20%/35%/50%`)
-- **Top Bar & Toolbar Actions:** Open PDF, Close Document, Undo (`Ctrl+Z`), Redo (`Ctrl+Y`/`Ctrl+Shift+Z`), Toggle Sidebar, Export PDF, Zoom Out (`50%` min), Zoom In (`300%` max), Reset Zoom / Fit, Rotate Current Page (`+90°`). Sidebar actions: Rotate CCW/CW, Move Page Up/Down, Drag Reorder, Delete Page.
+#### Editor Tools & Toolbar Actions
 
-#### Keyboard Shortcuts Verified
-- `Ctrl+Z` / `Cmd+Z` — Undo (`app/editor/page.tsx:166-195`)
-- `Ctrl+Y` / `Ctrl+Shift+Z` / `Cmd+Shift+Z` — Redo (`app/editor/page.tsx:166-195`)
-- `ArrowLeft` / `PageUp`, `ArrowRight` / `PageDown` — Previous / Next Page (`components/editor/canvas-area.tsx:340-365`)
-- `Escape` — Close `Dialog` (`dialog.tsx:14`), deselect `TextLayer` (`text-layer.tsx:106`), deselect `ImageLayer` (`image-layer.tsx:180`), deselect/cancel `AnnotationLayer` (`annotation-layer.tsx:114` & inline `<textarea>`), cancel inline text editing in `TextPropertiesPanel`
-- `Delete` / `Backspace` — Delete selected `AnnotationLayer` overlay (`annotation-layer.tsx:110`), selected `TextLayer` block (`text-layer.tsx:109`), or selected `ImageLayer` image (`image-layer.tsx:183`)
-- `Enter` / `Ctrl+Enter` / `Cmd+Enter` — Save/apply inline overlay edits, PDF text edits, coordinate inputs, and dropzone activation (`Space`/`Enter`)
-- `Shift` (held during `ImageLayer` corner resize) — Toggle proportional aspect lock (`image-layer.tsx:214`)
-- *Note:* Tooltips in `toolbar.tsx` advertise `(V)`, `(H)`, `(+)`, `(-)`, **but no keyboard listeners implement those shortcuts.**
+- Select supports existing PDF text and images as well as overlays. Hand pans by dragging. Copy Text enables native text selection and clipboard copy.
+- Text, Image, Freehand, and Highlight add overlays. Text boxes support wrapping and resizing. Image overlays support resizing and center-based rotation.
+- The top bar provides search, print, undo/redo, export, and theme selection. The toolbar provides zoom, fit-width, fit-page, and page rotation.
+- The sidebar switches between thumbnails and bookmarks. Its page actions include reorder, rotate, delete, insert blank, duplicate, and extract.
+
+#### Keyboard Shortcuts
+
+- `V`, `H`, `C`, `T`, and `D` select editor tools. `+`/`=` and `-` zoom, `0` resets zoom, and `?` opens the shortcuts reference.
+- `Ctrl/Cmd+F` opens search. Enter and Shift+Enter move between matches, and Escape closes it.
+- `Ctrl/Cmd+P` prints the open document. Undo and redo use `Ctrl/Cmd+Z`, `Ctrl+Y`, or `Ctrl/Cmd+Shift+Z`.
+- Arrows and Page Up/Down navigate pages. Escape clears selections or closes dialogs. Delete and Backspace remove selected objects. Shift toggles the aspect-ratio lock while resizing an image.
 
 #### Exported Functions in `lib/pdf/`
 - `lib/pdf/load-pdf.ts`: `ensurePdfWorker`, `loadPDFDocument`
@@ -97,34 +88,34 @@ Grep across `app/`, `components/`, and `lib/` for `fetch(`, `XMLHttpRequest`, `s
 
 | # | Feature | Tier | Status | Evidence |
 |---|---|---|---|---|
-| 1 | Open PDF (picker, drag-drop), large files without UI freeze | Basic | **PARTIAL** | `Dropzone`, `GlobalDropOverlay`, `loadPDFDocument` (`/pdf.worker.min.mjs`); hard 50 MB/500p cap in `file-validation.ts`; eager thumbnails in `sidebar.tsx`; `pdf-lib` work runs on main thread (`load-pdf.test.ts`, `validation.test.ts`, `dropzone-component.test.tsx`, `global-drop-and-image-drag.test.tsx`) |
-| 2 | Smooth page rendering, zoom, fit-to-width, navigation | Basic | **PARTIAL** | `renderPDFPageToCanvas` (`lib/pdf/render-pdf.ts`), zoom 50%–300%, prev/next nav (`canvas-area.tsx`); `handleFitToWidth` (`app/editor/page.tsx:875`) hardcodes `zoom = 1.0` and `fitToWidth` prop is ignored in `canvas-area.tsx`; no continuous multi-page scroll (`toolbar-component.test.tsx`) |
-| 3 | Page thumbnails sidebar | Basic | **PRESENT** | `EditorSidebar` (`components/editor/sidebar.tsx`) + `renderPageThumbnail` (`lib/pdf/render-pdf.ts`) with rotation badges & responsive drawer; also `app/tools/split/page.tsx` |
-| 4 | Outline/bookmarks sidebar | Basic | **MISSING** | No calls to `pdfDocProxy.getOutline()` or `/Outlines` parsing anywhere in `app/`, `components/`, or `lib/` |
-| 5 | Text search with highlighted matches & next/previous | Basic | **MISSING** | No search query state, match highlighting layer, or document-wide search index |
-| 6 | Text selection and copy | Basic | **PARTIAL** | `TextLayer` + `TextPropertiesPanel` (`select-text` preview box) copies clicked line blocks; canvas has `select-none` (`text-layer.tsx:206`) with no native character/word drag selection or `Ctrl+C` canvas copy (`text-layer.test.tsx`) |
-| 7 | Page management (rotate, delete, reorder, insert blank, extract) | Basic | **PARTIAL** | `rotatePage`, `deletePage`, `reorderPages` (`lib/pdf/page-operations.ts`), HTML5 drag reorder (`sidebar.tsx`), extract via `/tools/split` (`splitOrExtractPDF`); **insert blank/duplicate page** is missing (`page-operations.test.ts`, `export-pdf.test.ts`) |
+| 1 | Open PDF (picker, drag-drop), large files without UI freeze | Basic | **PARTIAL** | Picker and global PDF drag-and-drop. PDF.js and the editing worker offload parsing and export, and the sidebar renders thumbnails in batches. The editor caps files at 150 MB and 1,000 pages, with warnings above 50 MB or 300 pages. Large-file performance remains workload-dependent. |
+| 2 | Smooth page rendering, zoom, fit-to-width, navigation | Basic | **PARTIAL** | Zoom spans 25%–300%. Fit Width and Fit Page respond to viewport size and page rotation. Page jump and previous/next navigation are available. Continuous multi-page scrolling remains open. |
+| 3 | Page thumbnails sidebar | Basic | **PRESENT** | The responsive thumbnail sidebar renders visible cards in batches and evicts distant thumbnails. Rotation badges and drag reordering are supported. |
+| 4 | Outline/bookmarks sidebar | Basic | **PRESENT** | Bookmarks tab reads the PDF outline, resolves internal destinations, and filters external URL schemes. Coverage in `p05-outline.test.tsx`. |
+| 5 | Text search with highlighted matches & next/previous | Basic | **PRESENT** | Document-wide search supports match highlighting, case and whole-word options, next/previous navigation, and cancellation. Coverage in `p04-search.test.tsx`. |
+| 6 | Text selection and copy | Basic | **PRESENT** | Copy Text mode provides drag selection, clipboard copying, and rotation-aware placement. The text properties panel also copies selected lines. Coverage in `p06-text-selection.test.tsx`. |
+| 7 | Page management (rotate, delete, reorder, insert blank, extract) | Basic | **PRESENT** | Editor sidebar rotates, reorders, deletes, inserts blank pages, duplicates pages, and extracts selected pages. Coverage in `p09-page-management.test.tsx`. |
 | 8 | Merge PDFs | Basic | **PRESENT** | `mergePDFDocuments` (`lib/pdf/tools.ts`) & `MergePdfPage` (`app/tools/merge/page.tsx`) with reordering & validation (`pdf-tools.test.ts`) |
-| 9 | Split PDFs (ranges, every N pages) | Basic | **PARTIAL** | `splitOrExtractPDF`, `parsePageRanges` (`lib/pdf/tools.ts`), `SplitPdfPage` (`app/tools/split/page.tsx`); supports ranges & thumbnails; **split every N pages** & multi-file ZIP output missing (`pdf-tools.test.ts`) |
-| 10 | Download/export, save-as with filename | Basic | **PARTIAL** | `exportModifiedPDF` + `downloadPdfBytes` (`lib/pdf/export-pdf.ts`); hardcoded `${baseName}-edited.pdf` / `merged-document.pdf` with no editable Save-As filename UI (`export-pdf.test.ts`, `e2e-workflow.test.ts`) |
-| 11 | Print | Basic | **MISSING** | No `window.print()`, `@media print`, or print trigger in any route or toolbar |
-| 12 | Dark mode / responsive/mobile layout | Basic | **PARTIAL** | OS `prefers-color-scheme: dark` Tailwind classes (`globals.css`), responsive sidebar/toolbar menus (`sidebar.tsx`, `toolbar.tsx`); no manual theme toggle, no pinch/touch pan optimization |
+| 9 | Split PDFs (ranges, every N pages) | Basic | **PRESENT** | Supports ranges, odd/even presets, individual pages, fixed-size chunks, and multi-file ZIP export. Coverage in `p10-split-and-images.test.tsx`. |
+| 10 | Download/export, save-as with filename | Basic | **PRESENT** | Editor and tools accept custom output filenames. The save helper uses the system picker where available and supports browser downloads. Coverage in `p07-export-dialog.test.tsx` and `p07-tools-pages.test.tsx`. |
+| 11 | Print | Basic | **PRESENT** | Print button and Ctrl/Cmd+P print the open PDF with pending edits via an iframe or tab. Coverage in `p08-print.test.tsx`. |
+| 12 | Dark mode / responsive/mobile layout | Basic | **PRESENT** | System, light, and dark themes persist across visits. The editor uses a mobile drawer, compact controls, and scroll-aware property panels. Coverage in `p11-theme-and-mobile.test.tsx`. |
 | 13 | Annotations (highlight, underline, strike, sticky, freehand, shapes, arrows, stamps) | Intermediate | **PARTIAL** | `AnnotationLayer` + `exportModifiedPDF` implement `draw`, `highlight`, `text`, `image`; **underline, strikethrough, sticky notes, shapes, arrows, stamps** missing (`annotations.test.ts`, `annotations-export.test.ts`) |
-| 14 | Add text boxes (font, size, color, position, drag/resize) | Intermediate | **PARTIAL** | `TextAnnotation` in `AnnotationLayer` & `export-pdf.ts` supports font (3 Standard14), size, color, inline edit, move, delete; **no resize handles** and no Unicode/LiberationSans font support on overlay text (`overlay-and-text-ux.test.tsx`) |
-| 15 | Add images (insert, move, resize, rotate) | Intermediate | **PARTIAL** | `ImageAnnotation` in `AnnotationLayer` & `app/editor/page.tsx` supports insert (PNG/JPG/WebP), drag-to-move, delete, export; **no resize handles and no rotate controls** on overlay images (`global-drop-and-image-drag.test.tsx`, `overlay-and-text-ux.test.tsx`) |
+| 14 | Add text boxes (font, size, color, position, drag/resize) | Intermediate | **PARTIAL** | Text overlays support insertion, size and color selection, three standard fonts, inline editing, moving, and corner resizing. Preview and export share width wrapping and line baselines. Custom overlay fonts and post-placement typography controls remain open. |
+| 15 | Add images (insert, move, resize, rotate) | Intermediate | **PRESENT** | Image overlays support PNG/JPEG/WebP insertion, moving, corner resizing, 90° rotation, and angle entry. The preview and PDF export rotate around the image center. |
 | 16 | Edit or replace existing embedded images | Intermediate | **PRESENT** | `extractPageImagesFromLeaf` (`image-extractor.ts`), `applyImageEditsToPageAsync` (`image-mutator.ts`), `ImageLayer`, `ImagePropertiesPanel`, `buildSinglePagePreviewPdf`, `exportModifiedPDF` (`image-and-form-editing.test.ts`, `image-editing-ui.test.tsx`) |
-| 17 | Form filling (text, checkbox, radio, dropdown) and flatten | Intermediate | **MISSING** | No `PDFForm` / AcroForm widget extraction, interactive overlay inputs, or `.flatten()` support |
+| 17 | Form filling (text, checkbox, radio, dropdown) and flatten | Intermediate | **PRESENT** | The editor lists existing AcroForm fields for the current page and previews filled values. Save As keeps fields editable in the original page order or flattens them on request. Reordering, adding, or removing pages requires flattening. XFA, password fields, and fields with multiple selections remain open. |
 | 18 | Visual signature (draw / type / upload image) with placement | Intermediate | **MISSING** | No dedicated signature modal, cursive type generator, reusable signature store, or signature placement tool |
 | 19 | Compression/optimization presets (downsampling, object streams) | Intermediate | **MISSING** | Uses default `pdfDoc.save()`; no image downsampling, stream optimization UI, or compression presets |
-| 20 | Images to PDF; PDF to images (PNG/JPG, DPI choice) | Intermediate | **PARTIAL** | `imagesToPDF` (`lib/pdf/tools.ts`, `/tools/images-to-pdf`, `pdf-tools.test.ts`) works; **PDF to images export** with PNG/JPG & DPI choice is missing |
+| 20 | Images to PDF; PDF to images (PNG/JPG, DPI choice) | Intermediate | **PRESENT** | Images convert to PDF. Selected PDF pages export as PNG or JPEG at 72, 150, or 300 DPI, with JPEG quality and multi-image ZIP options. Coverage in `p10-split-and-images.test.tsx`. |
 | 21 | Export to Word/Excel/PowerPoint (basic) | Intermediate | **MISSING** | No `.docx` / `.xlsx` / `.pptx` conversion library or exporter |
 | 22 | Password protect/unlock and permissions | Intermediate | **MISSING** | `loadPDFDocument` & `tools.ts` catch `"PasswordException"` and show an error (`ignoreEncryption: false`); no password unlock prompt, no decrypt-on-open, no write encryption/permissions (`pdf-lib` lacks native encryption) |
 | 23 | Metadata editing | Intermediate | **MISSING** | No PDF `/Info` or XMP inspector/editor (`getTitle`/`setTitle`, author, keywords, etc.) |
-| 24 | Undo/redo across ALL edit types | Intermediate | **PRESENT** | `EditorHistorySnapshot` (`pages`, `annotations`, `textEdits`, `imageEdits`) + `Ctrl+Z`/`Ctrl+Y`/`Ctrl+Shift+Z` + `EditorTopBar` buttons in `app/editor/page.tsx` *(no dedicated UI integration test for `EditorPage` Undo/Redo)* |
-| 25 | Autosave/recovery from crash or accidental tab close | Intermediate | **MISSING** | Zero `indexedDB`/`localStorage` persistence (`beforeunload` prompt only in `app/editor/page.tsx:118`); documented as intentional in `app/privacy/page.tsx` |
-| 26 | Keyboard shortcuts and accessibility of the UI itself | Intermediate | **PARTIAL** | `Ctrl+Z/Y`, arrows, `Esc`, `Del/Backspace`, ARIA labels/roles (`ui-components.test.tsx`, `dialog-component.test.tsx`, `image-editing-ui.test.tsx`); advertised `(V)/(H)/(+)/(-)` shortcuts unimplemented in `toolbar.tsx`, `Dialog` lacks Tab focus trap |
-| 27 | True text editing inside existing paragraphs (reflow, matching, Unicode, RTL, ligatures, subset) | Advanced | **PARTIAL** | Single-line `PDFTextBlock` & Form XObject stream edit/delete/move/style, ToUnicode/CID + `@pdf-lib/fontkit` Unicode LiberationSans & custom TTF (`content-stream-parser.test.ts`, `text-mutator.test.ts`, `text-editing-integration.test.ts`, `typography-export.test.tsx`, `image-and-form-editing.test.ts`); **missing paragraph reflow, RTL/BiDi shaping, ligature shaping, Type3/Symbol text rewrite** |
-| 28 | Font handling: detect missing fonts, user font upload, fallback warnings | Advanced | **PARTIAL** | `inspectFontsFromResources`, `evaluateBlockCapability`, `registerCustomFont`, `TypographyToolbar` (`.ttf`/`.otf` upload & warnings in `font-manager.test.ts`); missing document-wide font audit UI, `.woff` decompression in `registerCustomFont` (`accept` includes `.woff` but `@pdf-lib/fontkit` expects raw SFNT unless unwrapped), and missing PDF.js canvas fallback alerts |
+| 24 | Undo/redo across ALL edit types | Intermediate | **PRESENT** | Undo and redo cover page operations, overlay edits, and existing text and image edits. History deduplicates image assets. Coverage in `p09-page-management.test.tsx` and `p03-performance.test.tsx`. |
+| 25 | Autosave/recovery from crash or accidental tab close | Intermediate | **MISSING** | The editor warns before closing with unsaved edits. Crash recovery and document persistence remain open. |
+| 26 | Keyboard shortcuts and accessibility of the UI itself | Intermediate | **PARTIAL** | Editor shortcuts and their dialog are wired. The dialog traps and restores focus. Full keyboard and screen-reader coverage for canvas operations remains open. |
+| 27 | True text editing inside existing paragraphs (reflow, matching, Unicode, RTL, ligatures, subset) | Advanced | **PARTIAL** | Single-line `PDFTextBlock` & Form XObject stream edit/delete/move/style, ToUnicode/CID + `@pdf-lib/fontkit` Unicode LiberationSans & custom TTF (`content-stream-parser.test.ts`, `text-mutator.test.ts`, `text-editing-integration.test.ts`, `typography-export.test.tsx`, `image-and-form-editing.test.ts`); Paragraph reflow, RTL/BiDi shaping, and ligature shaping remain open. Editing supported Type 3 lines can use a substitute font. |
+| 28 | Font handling: detect missing fonts, user font upload, fallback warnings | Advanced | **PARTIAL** | Font warnings, substitute fonts, and validated TTF/OTF upload are available. A document-wide font inventory and canvas fallback alerts remain open. |
 | 29 | OCR for scanned PDFs with searchable text layer | Advanced | **MISSING** | No OCR engine (`tesseract.js`) and no invisible OCR PDF text-layer writer |
 | 30 | Permanent redaction (content removed from streams, metadata, hidden text) | Advanced | **MISSING** | Only whole-block deletion (`text-mutator.ts`) / image deletion; no region-based stream/path clipping redaction, search-and-redact, or metadata/hidden-text scrubber |
 | 31 | Cryptographic signatures (PKCS#7/PAdES, certs, timestamps) & verification | Advanced | **MISSING** | No `/Sig` ByteRange inspection, PKCS#7/CMS generation, certificate parsing, or verification |
@@ -147,10 +138,10 @@ Grep across `app/`, `components/`, and `lib/` for `fetch(`, `XMLHttpRequest`, `s
 
 | Tier | PRESENT | PARTIAL | MISSING | UNVERIFIED | Total |
 |---|---|---|---|---|---|
-| **Basic** | 2 | 7 | 3 | 0 | **12** |
-| **Intermediate** | 2 | 5 | 7 | 0 | **14** |
+| **Basic** | 10 | 2 | 0 | 0 | **12** |
+| **Intermediate** | 5 | 3 | 6 | 0 | **14** |
 | **Advanced** | 0 | 2 | 15 | 0 | **17** |
-| **TOTAL** | **4** | **14** | **25** | **0** | **43** |
+| **TOTAL** | 15 | 7 | 21 | 0 | **43** |
 
 ---
 
@@ -158,129 +149,13 @@ Grep across `app/`, `components/`, and `lib/` for `fetch(`, `XMLHttpRequest`, `s
 
 ### BASIC TIER
 
-#### #1 Open PDF (picker, drag-drop), handle large files without freezing the UI — `PARTIAL`
-1. **Missing/Broken:** Hard 50 MB / 500-page rejection in `lib/validation/file-validation.ts`; `EditorSidebar` renders all page thumbnails eagerly on load (`components/editor/sidebar.tsx:63-104`); `pdf-lib` loads, analyzes streams (`analyzePageContent`), and exports (`exportModifiedPDF`) on the main UI thread.
-2. **Recommended Approach:** Existing stack + native **Web Worker** (`new Worker(new URL(..., import.meta.url))`) for `pdf-lib` parsing/mutation/export, plus `IntersectionObserver` lazy thumbnail rendering and streaming/progressive limits up to 150 MB (with warning banners instead of hard blocks above 50 MB). Zero new dependencies.
-3. **Steps:**
-   - Create `lib/pdf/workers/pdf-lib.worker.ts` & client RPC wrapper `lib/pdf/workers/pdf-worker-client.ts` transferring `Uint8Array` via `Transferable` buffers (returning cloned bytes cleanly so source memory isn't neutered unexpectedly).
-   - Update `lib/pdf/editing-engine/editing-capabilities.ts` (`analyzePageContent`), `lib/pdf/editing-engine/preview-builder.ts`, `lib/pdf/export-pdf.ts`, and `lib/pdf/tools.ts` to support running inside the Web Worker with progress callbacks (`onProgress(pct)`).
-   - Update `components/editor/sidebar.tsx` to use `IntersectionObserver` (`rootMargin: "200px"`) so `renderPageThumbnail` only renders visible +/- 5 thumbnails, LRU-evicting distant data URLs above 100 pages.
-   - Update `lib/validation/file-validation.ts` to distinguish soft warning thresholds (50 MB / 300 pages) from hard OOM caps (e.g., 150 MB / 1000 pages).
-4. **UI Location:** `/editor` (`EditorSidebar`, loading progress banner in `app/editor/page.tsx`), `/tools/merge`, `/tools/split`.
-5. **Edge Cases & Failure Modes:** `Transferable` neutering original `rawBytes` in caller -> always pass `.slice()` or copy back cleanly; Worker initialization fallback if browser blocks module workers in strict CSP -> fall back automatically to main-thread execution; memory pressure on Safari iOS (<512 MB tab limit) -> warn user above 50 MB.
-6. **Test Plan:** Unit test `IntersectionObserver` thumbnail deferral in `sidebar-lazy.test.tsx`; test worker RPC fallback & non-neutering of `rawBytes` in `worker-client.test.ts`; test 100-page synthetic PDF fixture load/export latency.
-7. **Effort & Dependencies:** **M**; independent foundation that accelerates #19, #34, #35.
+#### #1 Large-file performance — `PARTIAL`
 
-#### #2 Smooth page rendering, zoom, fit-to-width, page navigation — `PARTIAL`
-1. **Missing/Broken:** `handleFitToWidth` in `app/editor/page.tsx:875` hardcodes `setZoom(1.0)` while `EditorCanvasArea` ignores the `fitToWidth` prop (`canvas-area.tsx:75-101`); single-page rendering only (no continuous scroll mode, no page-number jump input, no Fit-to-Page mode).
-2. **Recommended Approach:** Existing stack (`ResizeObserver` on `containerRef` in `EditorCanvasArea` + virtualized page viewport or single/continuous toggle). Zero new dependencies.
-3. **Steps:**
-   - Wire `ResizeObserver` on `containerRef` inside `components/editor/canvas-area.tsx` computing `availableWidth = clientWidth - padding` and rotated page width (`rotation % 180 === 90 ? height : width`), emitting `onComputedZoomChange` back to `app/editor/page.tsx` when `fitToWidth === true`.
-   - Add editable `Page [input] of N` jump box in `components/editor/canvas-area.tsx` floating bottom/top nav bar and `Fit Width` / `Fit Page` buttons in `components/editor/toolbar.tsx`.
-   - Optionally add a "Single Page / Continuous Scroll" toggle using virtualized page slots (`IntersectionObserver` mounting canvas + `ImageLayer`/`TextLayer` only for nearby 3 pages).
-4. **UI Location:** `EditorToolbar` (Zoom group), `EditorCanvasArea` floating page bar.
-5. **Edge Cases & Failure Modes:** Rotation 90°/270° swapping intrinsic width/height for fit calculation; `fitToWidth` feedback loop with scrollbar appearing/disappearing -> debounce resize or reserve `scrollbar-gutter: stable`.
-6. **Test Plan:** `canvas-area.test.tsx` mocking `ResizeObserver` to assert 612pt page inside 1288px container yields ~2.0 zoom at 0° and calculates height at 90°; test page-jump input validation (`0`, `>numPages`, `NaN`).
-7. **Effort & Dependencies:** **S** (Fit-to-Width + page jump) / **M** (continuous virtual scroll); no prerequisites.
+Measure open time, memory, and responsiveness at and near the file limits. Thumbnail virtualization, debounced previews, source-document caching, and an editing worker already provide the baseline.
 
-#### #4 Outline/bookmarks sidebar — `MISSING`
-1. **Missing/Broken:** No PDF document outline (`/Outlines`) viewer or destination navigation.
-2. **Recommended Approach:** Existing `pdfjs-dist` API (`pdfDocProxy.getOutline()` and `pdfDocProxy.getDestination(dest)` / `getPageIndex(ref)`). Zero new dependencies.
-3. **Steps:**
-   - Create `lib/pdf/outline.ts` (`extractPdfOutline(pdfDocProxy): Promise<OutlineNode[]>` resolving destination page indices & explicit XYZ/Fit coordinates cleanly).
-   - Create `components/editor/outline-tree.tsx` (collapsible recursive tree with keyboard navigation).
-   - Update `components/editor/sidebar.tsx` to add a 2-tab header: **Thumbnails** | **Bookmarks** (switching view without discarding cached thumbnails).
-4. **UI Location:** `/editor` -> `EditorSidebar` top tab bar.
-5. **Edge Cases & Failure Modes:** Deeply nested or cyclic outline trees (cap depth to 12 & track visited nodes); external URI bookmarks (display safely without auto-navigating or mark external URL clearly); PDFs with empty outlines (clean empty state message); page reordering changing index vs `originalPageIndex` (resolve target by matching `page.pageIndex` in `pages` array!).
-6. **Test Plan:** Unit test `extractPdfOutline` using a `pdf-lib` document containing custom `/Outlines` + nested child items, asserting resolved `pageIndex` matches after `reorderPages`.
-7. **Effort & Dependencies:** **S**; uses `loadPDFDocument`.
+#### #2 Continuous multi-page viewing — `PARTIAL`
 
-#### #5 Text search with highlighted matches & next/previous — `MISSING`
-1. **Missing/Broken:** No full-document search, match index, match highlight boxes, or Next/Prev cycling.
-2. **Recommended Approach:** Build a lazy/progressive client-side search index over `pageProxy.getTextContent()` (reusing `extractPageText` caching/clustering utilities from `lib/pdf/text-extraction.ts`, plus `textEdits` overrides so edited text is searchable!). Zero new dependencies.
-3. **Steps:**
-   - Create `lib/pdf/search.ts` (`searchDocumentText(pdfDocProxy, query, textEdits, options)` yielding per-page `SearchMatch[]` with exact PDF bounding rectangles derived from matched character offsets inside `PDFTextItem.bounds`).
-   - Create `components/editor/search-bar.tsx` (floating `Ctrl+F` overlay with query input, Case Sensitive / Whole Word toggles, `Match X of Y`, Next/Prev buttons, `Esc` close).
-   - Create `components/editor/search-highlight-layer.tsx` rendered inside `EditorCanvasArea` highlighting all current-page matches in yellow and the active match in orange via `pdfRectToScreenRect`.
-   - Wire `Ctrl+F`/`Cmd+F` inside `app/editor/page.tsx` when a document is open.
-4. **UI Location:** `/editor` -> `EditorTopBar` search icon + floating top-right `SearchBar` inside `EditorCanvasArea`.
-5. **Edge Cases & Failure Modes:** Matches spanning multiple `PDFTextItem` chunks on one line; searching a 300-page PDF blocking UI -> chunk across `requestAnimationFrame` / yield every 10 pages with abort controller on query change; matches inside deleted or edited `textEdits` must reflect current text rather than stale bytes; rotated pages & zoom sync.
-6. **Test Plan:** Unit test `searchDocumentText` across multi-page + multi-item lines + `textEdits` (deleted and replaced text); UI test `SearchBar` + `SearchHighlightLayer` verifying `Enter`/Next advances page automatically.
-7. **Effort & Dependencies:** **M**; complements #6.
-
-#### #6 Text selection and copy — `PARTIAL`
-1. **Missing/Broken:** `TextLayer` (`components/editor/text-layer.tsx:206`) sets `select-none` and forces full-line click selection; users cannot drag-select specific words/phrases directly on the PDF canvas or copy with `Ctrl+C`.
-2. **Recommended Approach:** Mount PDF.js's official transparent `TextLayer` (or aligned `<span>` runs positioned from `PDFTextItem` transforms at `select-text`) in a dedicated **Read/Copy** or non-destructive text-selection mode / layer underneath interactive handles, or allow `Alt`/drag-select in `hand`/reader mode + `Ctrl+C` copying highlighted PDF text. Note: keep `TextLayer` editing clickboxes clean in `select` mode or separate **Text Select (Copy)** vs **Edit Content** cleanly! Zero new dependencies (`pdfjs-dist` already includes `TextLayer`!).
-3. **Steps:**
-   - Create `components/editor/selectable-text-overlay.tsx` using `pdfjsLib.TextLayer` (or aligned transparent spans from `extractPageText`) active when `activeTool === "hand"` (or a new `"copy-text"` cursor tool in `EditorToolbar`).
-   - Support browser native `window.getSelection()` + `Ctrl+C`, plus a subtle floating `"Copy Selection"` button when non-empty text is selected on the canvas.
-   - Add a quick `"Copy Line Text"` icon button in `TextPropertiesPanel` (`navigator.clipboard.writeText`).
-4. **UI Location:** `EditorToolbar` (Text Copy cursor mode or active during Pan/Read), `EditorCanvasArea`, `TextPropertiesPanel`.
-5. **Edge Cases & Failure Modes:** Overlapping DOM text spans drifting from canvas pixels at non-100% zoom or 90°/180°/270° rotation -> align spans strictly via `viewport.transform` from `pdfjs-dist`; `navigator.clipboard` missing in insecure contexts -> fallback to `document.execCommand("copy")` or textarea copy; avoid blocking `TextLayer` clicks in `select` mode.
-6. **Test Plan:** Component test rendering selectable spans at 150% zoom & 90° rotation, plus clipboard copy button mock in `TextPropertiesPanel`.
-7. **Effort & Dependencies:** **M**; complements #5 & #13 (highlight/underline/strikethrough on selected text!).
-
-#### #7 Page management: rotate, delete, reorder, insert blank, extract — `PARTIAL`
-1. **Missing/Broken:** **Insert blank page** (and duplicate page / insert pages from another PDF inside `/editor`) is missing; extracting selected pages requires leaving `/editor` for `/tools/split`.
-2. **Recommended Approach:** Existing stack (`pdf-lib` + `page-operations.ts`). Because `exportModifiedPDF` reads from `originalBytes` by `page.pageIndex`, blank/inserted pages require extending `PDFPageInfo` with `sourceType?: "original" | "blank" | "external"` (and optional `externalBytes?: Uint8Array`).
-3. **Steps:**
-   - Extend `PDFPageInfo` in `types/pdf.ts` (`sourceType?: "original" | "blank"`, optional `externalDocId?: string` / `externalPageIndex?: number`).
-   - Add `insertBlankPage(pages, afterIndex, dimensions?)` and `duplicatePage(...)` in `lib/pdf/page-operations.ts`.
-   - Update `lib/pdf/export-pdf.ts` (`exportModifiedPDF`) and `components/editor/canvas-area.tsx` / `sidebar.tsx` to render blank pages cleanly on `<canvas>` (fill white without calling `pdfDocProxy.getPage(pageNumber)` out-of-bounds!) and generate blank pages via `newPdfDoc.addPage([dims.width, dims.height])` on export.
-   - Add **Insert Blank Page** & **Extract Current/Selected Pages** buttons in `EditorSidebar` page action toolbar.
-4. **UI Location:** `EditorSidebar` action bar (`Insert Blank`, `Duplicate`, `Extract`) and `app/editor/page.tsx`.
-5. **Edge Cases & Failure Modes:** `pdfDocProxy.getPage(...)` throwing out-of-range error if a blank page has synthetic `pageIndex = -1` -> branch rendering/extraction cleanly when `sourceType === "blank"`; `annotations`/`textEdits`/`imageEdits` keyed by `pageIndex` must key blank pages by a unique synthetic negative index or `page.uid` so two blank pages don't share annotations!
-6. **Test Plan:** Unit tests for `insertBlankPage`, `duplicatePage`, unique ID isolation on 2 blank pages with annotations, and `exportModifiedPDF` reopen validation.
-7. **Effort & Dependencies:** **M**; fits cleanly into `EditorHistorySnapshot` Undo/Redo.
-
-#### #9 Split PDFs (ranges, every N pages) — `PARTIAL`
-1. **Missing/Broken:** Currently only extracts a single PDF matching custom ranges (`1-3, 5`). Missing **Split Every N Pages** (fixed chunking), **Extract Every Page as Separate PDF**, and **Even/Odd presets**.
-2. **Recommended Approach:** Existing stack for single-range/even-odd + **`jszip`** (`~100 KB minified`, MIT/GPLv3 dual-licensed) ONLY for multi-file `.zip` download when splitting produces >=2 output PDFs.
-3. **Steps:**
-   - Add `splitPdfIntoChunks(bytes, chunkSize)` and `getPresetPageIndices(totalPages, "even" | "odd")` in `lib/pdf/tools.ts`.
-   - Install `jszip` (browser-local ZIP generation in memory) and add `downloadFilesAsZip(files: { name: string; bytes: Uint8Array }[], zipName)` in `lib/pdf/export-pdf.ts`.
-   - Add mode tabs in `app/tools/split/page.tsx`: **Custom Ranges** | **Every N Pages** | **Individual Pages**, with Odd/Even quick buttons.
-4. **UI Location:** `/tools/split` (`SplitPdfPage`).
-5. **Edge Cases & Failure Modes:** Chunk size `<= 0` or `> pageCount`; browser memory exhaustion on splitting 400 pages into 400 independent PDFs inside a single ZIP -> stream chunks sequentially & report progress bar; browsers blocking multiple rapid downloads without ZIP.
-6. **Test Plan:** Unit tests for `splitPdfIntoChunks(10 pages, chunk 3 -> [3,3,3,1])`, Odd/Even helpers, and valid ZIP output check.
-7. **Effort & Dependencies:** **S** (with `jszip`).
-
-#### #10 Download/export, save-as with filename — `PARTIAL`
-1. **Missing/Broken:** All routes hardcode download names (`${baseName}-edited.pdf`, `merged-document.pdf`, etc.) with no Save-As input or dialog.
-2. **Recommended Approach:** Existing stack (`Dialog` + File System Access API `window.showSaveFilePicker()` with graceful `downloadPdfBytes` anchor fallback on Firefox/Safari). Zero new dependencies.
-3. **Steps:**
-   - Create `components/editor/export-dialog.tsx` with filename input (sanitizing forbidden filesystem chars, auto-appending `.pdf`), file summary (pages, pending edits/annotations), and optional native `showSaveFilePicker` Save-As flow.
-   - Update `app/editor/page.tsx` (`handleExportPDF`) and utility routes (`merge`, `split`, `images-to-pdf`) with inline filename inputs.
-4. **UI Location:** `EditorTopBar` (`Export PDF` -> opens compact Export/Save-As modal or inline filename input in `merge`/`split`/`images-to-pdf`).
-5. **Edge Cases & Failure Modes:** Empty filename or whitespace; user cancelling `showSaveFilePicker` (`AbortError` shouldn't show error banner!); SSR window checks.
-6. **Test Plan:** Component test for `ExportDialog` filename sanitization + `AbortError` handling on mocked `showSaveFilePicker`.
-7. **Effort & Dependencies:** **S**; no prerequisites.
-
-#### #11 Print — `MISSING`
-1. **Missing/Broken:** No print button, print stylesheet, or print PDF pipeline.
-2. **Recommended Approach:** Existing stack: generate the up-to-date PDF bytes via `exportModifiedPDF(...)` (or `originalBytes` if unmodified), create a temporary `Blob` URL (`application/pdf`), load into a hidden `<iframe>` (`display: none`), wait for `iframe.onload`, invoke `iframe.contentWindow.print()`, and revoke Blob URL after print/cleanup (plus fallback `<canvas>` print view for browsers lacking built-in iframe PDF print plugins). Zero new dependencies.
-3. **Steps:**
-   - Create `lib/pdf/print-pdf.ts` (`printPdfBytes(bytes): Promise<void>`).
-   - Add Print icon button (`aria-label="Print PDF"`, `Ctrl+P` shortcut) in `components/editor/top-bar.tsx` and wire `handlePrintPDF` in `app/editor/page.tsx`.
-   - Add `@media print` utility rules in `app/globals.css` suppressing editor chrome if fallback canvas printing is used.
-4. **UI Location:** `/editor` -> `EditorTopBar` (next to Export PDF) + `Ctrl+P`/`Cmd+P`.
-5. **Edge Cases & Failure Modes:** Some headless/mobile browsers don't trigger `iframe.onload` on `application/pdf` blobs -> implement fallback rendering pages cleanly into a hidden print container or opening blob tab; prevent double print triggers while exporting; always revoke `URL.createObjectURL`.
-6. **Test Plan:** Unit test `printPdfBytes` Blob lifecycle & iframe creation/cleanup (`jsdom` spies) and `Ctrl+P` handler test.
-7. **Effort & Dependencies:** **S**; depends on `exportModifiedPDF`.
-
-#### #12 Dark mode / responsive/mobile layout — `PARTIAL`
-1. **Missing/Broken:** Strictly follows OS `prefers-color-scheme`; no user theme switcher button; mobile touch panning/pinch-zoom and mobile touch-drag on `AnnotationLayer` / `ImageLayer` lack pointer-touch polish (`hand` tool only sets `cursor-grab` without drag-to-scroll!).
-2. **Recommended Approach:** Existing stack (`tailwindcss` v4 `@custom-variant dark (&:where(.dark, .dark *));` in `app/globals.css`, `ThemeProvider` / light-dark-system preference stored strictly as non-document UI preference, and pointer-panning in `EditorCanvasArea` when `activeTool === "hand"`). Zero new dependencies.
-3. **Steps:**
-   - Update `app/globals.css` with Tailwind v4 class-based dark variant, and create `components/layout/theme-toggle.tsx` (`Sun`/`Moon` toggle in `Header` & `EditorTopBar`).
-   - Implement actual drag-to-pan scrolling on `containerRef` in `components/editor/canvas-area.tsx` when `activeTool === "hand"` (`scrollLeft`/`scrollTop` delta on `pointermove`).
-   - Ensure touch action (`touch-action: pan-x pan-y` on `hand`, `touch-action: none` ONLY on actively dragged handles) prevents blocking page scroll on mobile screens.
-4. **UI Location:** Global `Header` + `EditorTopBar` theme button; `EditorCanvasArea` `hand` tool behavior.
-5. **Edge Cases & Failure Modes:** Hydration flash between SSR and client theme (inline lightweight pre-paint script in `layout.tsx` or `suppressHydrationWarning` on `<html>`); sticky bottom `TextPropertiesPanel`/`ImagePropertiesPanel` overlapping narrow 360px screens -> cap mobile height and compact inputs cleanly.
-6. **Test Plan:** Test drag-to-pan in `canvas-area.tsx` with `activeTool="hand"`, and theme toggle state persistence check.
-7. **Effort & Dependencies:** **S**; no prerequisites.
-
----
+Add a virtualized continuous view that reuses the zoom, fit, rotation, and navigation controls.
 
 ### INTERMEDIATE TIER
 
@@ -297,42 +172,9 @@ Grep across `app/`, `components/`, and `lib/` for `fetch(`, `XMLHttpRequest`, `s
 6. **Test Plan:** Unit tests for coordinate/arrowhead geometry across all 4 rotations; `annotations-export.test.ts` extended to export every new annotation type and reopen via `pdfjs-dist` confirming valid operators & `/Annots`.
 7. **Effort & Dependencies:** **L**; builds on `annotations.ts` and benefits from #6 (snap underline/strikethrough/highlight directly to selected text spans!).
 
-#### #14 Add text boxes (font, size, color, position, drag/resize) — `PARTIAL`
-1. **Missing/Broken:** `TextAnnotation` has no resize handles (`width`/`height` cannot be resized after placement), supports only 3 Standard 14 fonts (`Helvetica`, `TimesRoman`, `Courier`), only 4 color presets + 7 font sizes, no bold/italic, and doesn't reflow multi-line text inside a resized box width cleanly on export.
-2. **Recommended Approach:** Existing stack: reuse corner resize handle pattern from `ImageLayer` + reuse `font-manager.ts` (`LiberationSans` + bold/italic + arbitrary color hex input) inside `AnnotationLayer` and `export-pdf.ts`. Zero new dependencies.
-3. **Steps:**
-   - Extend `TextAnnotation` in `types/pdf.ts` with `isBold?: boolean`, `isItalic?: boolean`, `customFontId?: string`, and update `fontFamily` type to `string`.
-   - Add 4/edge resize handles (`ew` width wrapping + corner resize) and double-click/floating toolbar font/color/size/alignment controls in `components/editor/annotation-layer.tsx` (updating `screenRectToPdfRect`).
-   - Update `lib/pdf/export-pdf.ts` case `"text"` to embed fonts via `embedFontForStyle` (`font-manager.ts`) and perform greedy word-wrapping within `textAnnot.width` using `font.widthOfTextAtSize(...)`.
-4. **UI Location:** `/editor` -> `EditorToolbar` (`text` property strip) + `AnnotationLayer` selected text box + floating toolbar.
-5. **Edge Cases & Failure Modes:** Long unbroken word wider than `textAnnot.width` -> hard character wrap fallback; WinAnsi vs Unicode font mismatch -> reuse `validateTextWithFontStyle` and auto-switch to `LiberationSans` if user types non-Latin characters.
-6. **Test Plan:** Unit test word wrapping & Unicode export via `LiberationSans` in `annotations-export.test.ts`; UI test for horizontal resize changing `annot.width`.
-7. **Effort & Dependencies:** **M**; reuses `lib/pdf/font-manager.ts`.
+#### #14 Text-box typography — `PARTIAL`
 
-#### #15 Add images (insert, move, resize, rotate) — `PARTIAL`
-1. **Missing/Broken:** `ImageAnnotation` in `AnnotationLayer` supports insert, move, and delete, **but lacks resize handles and rotation controls** (even though `BaseAnnotation.rotation` exists in `types/pdf.ts:53`).
-2. **Recommended Approach:** Existing stack: extract a shared corner-resize hook/component from `ImageLayer` (`image-layer.tsx`) so both `ImageAnnotation` overlays (`AnnotationLayer`) and existing PDF images share resize math cleanly, plus add 90°/free rotation (`copiedPage.drawImage(..., { rotate: degrees(...) })`). Zero new dependencies.
-3. **Steps:**
-   - Add optional `freeRotation?: number` (or reuse `rotation` in degrees) and `lockAspectRatio?: boolean` on `ImageAnnotation` in `types/pdf.ts`.
-   - Extract `computeResizedScreenRect` into `lib/pdf/annotations.ts` (shared by `ImageLayer` and `AnnotationLayer`), add 4 corner resize handles + Rotate 90° button in `AnnotationLayer` (`components/editor/annotation-layer.tsx`).
-   - Update `lib/pdf/export-pdf.ts` case `"image"` to pass `rotate: degrees(...)` (and embed via shared `embedImageDataUrl` helper from `image-mutator.ts`).
-4. **UI Location:** `/editor` -> `AnnotationLayer` selected image floating bar & corner handles.
-5. **Edge Cases & Failure Modes:** `pdf-lib`'s `drawImage` rotates around `(x, y)` bottom-left corner rather than image center -> adjust `(x, y)` anchor compensation when rotating so visual center stays fixed!
-6. **Test Plan:** Unit test `drawImage` center-preserving rotation compensation + UI resize handle test in `global-drop-and-image-drag.test.tsx`.
-7. **Effort & Dependencies:** **S**; reuses `ImageLayer` patterns & `embedImageDataUrl`.
-
-#### #17 Form filling (text, checkbox, radio, dropdown) and flatten — `MISSING`
-1. **Missing/Broken:** Zero AcroForm parsing, interactive field inputs on canvas, or form flattening.
-2. **Recommended Approach:** Existing stack (`pdf-lib` `pdfDoc.getForm()` exposes `PDFTextField`, `PDFCheckBox`, `PDFRadioGroup`, `PDFDropdown`, `PDFOptionList` + `.flatten()`, and `pdfjs-dist` `pageProxy.getAnnotations()` provides exact `/Widget` screen rects & field names/types!). Zero new dependencies.
-3. **Steps:**
-   - Create `lib/pdf/forms.ts` (`extractFormFields(rawBytes)` using `pdf-lib` + page widget rects -> `PDFFormField[]`; `applyFormFieldValues(pdfDoc, fieldValues, flatten)` calling `setText`, `check`/`uncheck`, `select`, `form.updateFieldAppearances()`, and optional `form.flatten()`).
-   - Add `formValues: Record<string, string | boolean | string[]>` + `flattenForms: boolean` into `app/editor/page.tsx` and `EditorHistorySnapshot` (Undo/Redo!).
-   - Create `components/editor/form-layer.tsx` rendering positioned native HTML inputs (`<input>`, `<input type="checkbox">`, `<input type="radio">`, `<select>`) over `EditorCanvasArea` aligned via `pdfRectToScreenRect`.
-   - Update `lib/pdf/export-pdf.ts` (`exportModifiedPDF`) to fill & optionally flatten form fields cleanly.
-4. **UI Location:** `/editor` -> automatic interactive `FormLayer` over pages containing AcroForm widgets, plus a `"Form Fields Detected • Flatten on Export"` toggle banner in `EditorToolbar`/`EditorTopBar`.
-5. **Edge Cases & Failure Modes:** XFA dynamic forms (`AcroForm /XFA`) unsupported by `pdf-lib` -> detect and show clear read-only notice; rotated page form inputs; duplicate radio buttons sharing a field name across options; checkbox export appearance mismatches -> call `form.updateFieldAppearances(standardFont)` cleanly.
-6. **Test Plan:** Create synthetic AcroForm PDF in test with text field, checkbox, radio group, dropdown -> fill, export (flattened and unflattened), reload with `pdf-lib` & `pdfjs-dist` verifying values + flattened widget removal.
-7. **Effort & Dependencies:** **M**; prerequisite for #32.
+Add post-placement font, size, color, and alignment controls. Extend the shared preview/export layout when adding embedded overlay fonts and Unicode coverage.
 
 #### #18 Visual signature (draw / type / upload image) with placement — `MISSING`
 1. **Missing/Broken:** No signature capture pad, signature font generator, saved signature drawer, or dedicated Sign workflow.
@@ -357,18 +199,6 @@ Grep across `app/`, `components/`, and `lib/` for `fetch(`, `XMLHttpRequest`, `s
 5. **Edge Cases & Failure Modes:** Compressed output accidentally larger than original (keep original if `out.byteLength >= in.byteLength`!); images with `/SMask` (alpha channel) losing transparency if blindly converted to JPEG -> skip or composite on white / preserve PNG for masked/bi-level (`CCITTFaxDecode`) scans!
 6. **Test Plan:** Unit test verifying a PDF with a high-res 2000×2000 image compresses below original byte size while remaining valid under `pdfjs-dist` and preserving `/SMask` transparency.
 7. **Effort & Dependencies:** **M**; benefits from Web Worker (#1).
-
-#### #20 Images to PDF; PDF to images (PNG/JPG, DPI choice) — `PARTIAL`
-1. **Missing/Broken:** Images to PDF exists (`lib/pdf/tools.ts`, `/tools/images-to-pdf`), **but PDF to images (PNG/JPG + DPI + multi-page download) is completely missing**.
-2. **Recommended Approach:** Existing `pdfjs-dist` rendering (`pageProxy.getViewport({ scale: dpi / 72 })` -> offscreen `<canvas>` -> `canvas.toBlob("image/png" | "image/jpeg", quality)`) + **`jszip`** (`~100 KB`, MIT/GPLv3) for bundling multi-page image sets cleanly.
-3. **Steps:**
-   - Create `exportPdfPagesToImages(bytes, { format: "png" | "jpeg", dpi: 72 | 150 | 300, quality, pageIndices, onProgress })` in `lib/pdf/tools.ts` (reusing explicit canvas cleanup `canvas.width = 0; canvas.height = 0;` + `pageProxy.cleanup()` from `render-pdf.ts`).
-   - Create `app/tools/pdf-to-images/page.tsx` with format/DPI/quality controls, page-range picker (reusing `parsePageRanges`), single-page direct download, and multi-page `.zip` export.
-   - Add tool entry to `app/page.tsx`, `Header`, and `Footer`.
-4. **UI Location:** New route `/tools/pdf-to-images` + navigation links.
-5. **Edge Cases & Failure Modes:** Browser `<canvas>` max pixel limit (~16,384 px or ~268 MP) at 300 DPI on huge poster PDFs -> clamp scale cleanly & warn user; memory spike holding 50 uncompressed bitmaps -> append blobs incrementally to JSZip and clear canvas each page!
-6. **Test Plan:** Unit test `exportPdfPagesToImages` checking generated image count & DPI pixel dimensions (`612×792` @ 144 DPI = `1224×1584`).
-7. **Effort & Dependencies:** **S** (`jszip` shared with #9).
 
 #### #21 Export to Word/Excel/PowerPoint (basic) — `MISSING`
 1. **Missing/Broken:** No Office document exporter.
@@ -423,19 +253,9 @@ Grep across `app/`, `components/`, and `lib/` for `fetch(`, `XMLHttpRequest`, `s
 6. **Test Plan:** Mock/polyfilled IndexedDB unit tests verifying save, restore snapshot fidelity, `QuotaExceededError` handling, and verified deletion on `Close Document`.
 7. **Effort & Dependencies:** **M**; independent.
 
-#### #26 Keyboard shortcuts and accessibility of the UI itself — `PARTIAL`
-1. **Missing/Broken:** Tooltips in `toolbar.tsx` advertise `(V)`, `(H)`, `(+)`, `(-)` that aren't implemented; `Dialog` (`components/ui/dialog.tsx`) lacks Tab focus trapping and focus restoration on close; no skip-to-content link targeting `#main-content`; `role="slider"` resize handles in `image-layer.tsx` have `tabIndex={0}` without Arrow-key keyboard resizing; `TextLayer` & `AnnotationLayer` lack Arrow-key micro-nudging; no shortcut cheat-sheet modal (`?`).
-2. **Recommended Approach:** Existing stack (React `useEffect` key handlers + lightweight focus-trap hook inside `dialog.tsx`). Zero new dependencies.
-3. **Steps:**
-   - Implement global editor shortcuts (`V`=Select, `H`=Pan Hand, `T`=Text Overlay, `D`=Draw, `+/=`=Zoom In, `-`=Zoom Out, `0`=Reset Zoom, `?`=Shortcuts Help modal) inside `app/editor/page.tsx` (ignoring inputs/textareas/modifiers).
-   - Add Arrow-key nudging (`1pt`, `Shift+Arrow = 10pt`) to selected `TextLayer`, `ImageLayer` (+ corner resize sliders), and `AnnotationLayer` items.
-   - Add focus trap + `previouslyFocusedElement.focus()` restore to `components/ui/dialog.tsx`, and add a screen-reader-only `"Skip to editor workspace"` link in `app/layout.tsx` / `Header`.
-4. **UI Location:** Global (`layout.tsx`, `dialog.tsx`) and `/editor` (`toolbar.tsx`, `app/editor/page.tsx`, `KeyboardShortcutsDialog`).
-5. **Edge Cases & Failure Modes:** Shortcuts firing while typing in `<input>`, `<textarea>`, `<select>`, or `contentEditable`; colliding with browser native `Ctrl+` zoom vs single-key `+`/`-`.
-6. **Test Plan:** Extend `dialog-component.test.tsx` (Tab wrapping + focus restore), `image-editing-ui.test.tsx` (Arrow-key resize/nudge), and add shortcut integration tests.
-7. **Effort & Dependencies:** **S**; no prerequisites.
+#### #26 Canvas accessibility — `PARTIAL`
 
----
+Audit keyboard interaction and screen-reader announcements across canvas selection, movement, and resizing. Reuse the existing keyboard shortcuts and dialog focus management.
 
 ### ADVANCED TIER
 
@@ -459,18 +279,9 @@ Grep across `app/`, `components/`, and `lib/` for `fetch(`, `XMLHttpRequest`, `s
 6. **Test Plan:** Unit tests for paragraph clustering (rejecting 2-column merges), greedy word reflow across 3 lines -> content-stream rewrite -> reopen verifying line breaks & no overlapping sibling blocks; RTL Arabic/Hebrew test with Noto/custom TTF.
 7. **Effort & Dependencies:** **L**; builds directly on `lib/pdf/editing-engine/*` and #28.
 
-#### #28 Font handling: detect missing fonts, user font upload, fallback warnings — `PARTIAL`
-1. **Missing/Broken:** No document-wide **Font Audit Panel** listing every font across pages (`embedded`, `subset`, `non-embedded`, `Type3`); `TypographyToolbar` file input accepts `.woff` (`accept=".ttf,.otf,.woff"`) even though `@pdf-lib/fontkit` / `pdf-lib` cannot decode WOFF1/WOFF2 streams directly without SFNT conversion; PDF.js canvas fallback rendering issues when non-embedded fonts are missing from the user's OS are not surfaced; custom uploaded fonts lack a UI manager to delete/rename.
-2. **Recommended Approach:** Existing stack (`encoding.ts` + `font-manager.ts`); restrict `accept` to `.ttf,.otf` (or add tiny pure-JS WOFF1 zlib unwrapper ~60 lines using `pako` already bundled inside `pdf-lib`!). Zero new dependencies.
-3. **Steps:**
-   - Add `auditDocumentFonts(rawBytes)` in `lib/pdf/editing-engine/encoding.ts` aggregating unique `FontResourceInfo` entries across all pages (marking embedded vs non-embedded, subset vs full, Type3, missing ToUnicode).
-   - Fix `.woff` bug in `components/editor/typography-toolbar.tsx` (`accept=".ttf,.otf"` or validate SFNT magic bytes `0x00010000` / `OTTO` cleanly inside `registerCustomFont` with an actionable error).
-   - Preload `LiberationSans` metadata on editor mount or fallback cleanly in `validateTextWithFontStyle` so glyph validation never falsely passes before async TTF load.
-   - Add **Document Fonts** section/popover in `EditorTopBar` / `EditorSidebar` + delete/manage button for uploaded custom TTFs (`removeCustomFont`).
-4. **UI Location:** `/editor` -> `EditorTopBar` ("Fonts" status pill) + `TypographyToolbar`.
-5. **Edge Cases & Failure Modes:** Variable fonts (`fvar` axis) unsupported by `pdf-lib` subsetting/embedding -> catch cleanly during `registerCustomFont`; duplicate `/FontFile2` inspection on huge documents -> run once lazily when opening Document Fonts panel.
-6. **Test Plan:** Unit test `auditDocumentFonts` on mixed embedded/subset/Type3 PDFs, invalid WOFF/corrupt font rejection in `registerCustomFont`.
-7. **Effort & Dependencies:** **S–M**; complements #27.
+#### #28 Font inventory and fallback warnings — PARTIAL
+
+Add a document-wide font inventory covering embedded, subset, and missing fonts. Surface canvas fallback warnings and add management for uploaded fonts. The current upload flow validates TTF and OTF files.
 
 #### #29 OCR for scanned PDFs with a searchable text layer — `MISSING`
 1. **Missing/Broken:** Scanned/image-only PDFs produce `blocks.length === 0` (`extractPageText`) and cannot be searched, copied, or text-edited.
@@ -486,20 +297,11 @@ Grep across `app/`, `components/`, and `lib/` for `fetch(`, `XMLHttpRequest`, `s
 6. **Test Plan:** Unit test `writeInvisibleOcrTextLayer` with mocked Tesseract word bounding boxes verifying `3 Tr` operator export -> reopening via `pdfjs-dist` `extractPageText` yields searchable text at exact coordinates!
 7. **Effort & Dependencies:** **L** (requires `tesseract.js`); directly unlocks #5, #6, #21, #30 for scanned PDFs!
 
-#### #30 Permanent redaction (content removed from streams, metadata, hidden text) — `MISSING`
-1. **Missing/Broken:** Text/image block deletion removes whole blocks (`text-mutator.ts`, `image-mutator.ts`), **but there is no true region-based redaction** (splitting text strings mid-line, clipping vector graphics/paths under a box, slicing or blacking out pixel regions inside intersecting raster images, and scrubbing `/Info`, `/Metadata`, `/Outlines`, `/Annots`, comments, hidden text).
-2. **Recommended Approach:** Existing stack (`content-stream-parser.ts`, `image-mutator.ts`, `<canvas>` image pixel erasure, `pdf-lib` Catalog cleanup) — zero new dependencies!
-3. **Steps:**
-   - Create `lib/pdf/redaction.ts`:
-     - **Text partial-span splitting:** Given redaction PDF rect `[rx, ry, rw, rh]`, inspect character/item bounding boxes; split `Tj`/`TJ` string glyphs inside `rx..rx+rw` cleanly and rewrite untouched prefix + repositioned suffix with shifted `Tm`, leaving zero redacted bytes in the stream!
-     - **Vector path/shape redaction:** Remove path fill/stroke groups whose bounding box falls inside redaction rect, or clip with negative ClipBox (`re W n`).
-     - **Raster image redaction:** Extract intersecting embedded image (`PDFRawStream`), decode onto `<canvas>` via PDF.js/Image, paint solid black (`#000000`) over mapped pixel coordinates, re-encode PNG/JPEG, and replace image XObject!
-     - **Metadata & Hidden Content Scrubbing:** Clear `/Info`, delete Catalog `/Metadata` (XMP), `/PieceInfo`, hidden OC layers (`/OCProperties` optional strip), invisible `3 Tr` text inside redacted rects, and paint visible black redaction boxes at target rects.
-   - Add `"Redact"` tool in `EditorToolbar` with `"Mark for Redaction"` preview boxes (red dashed outline) + `"Apply & Scrub Permanently"` confirmation `Dialog` (explaining irreversible stream removal).
-4. **UI Location:** `/editor` -> `EditorToolbar` ("Redact") + `RedactionApplyDialog`.
-5. **Edge Cases & Failure Modes:** **CRITICAL SECURITY FAILURE MODE:** Redacting a Form XObject that is shared by other pages -> MUST use `PageStreamSession` cloning so only intended content is scrubbed (or scrub globally if search-and-redact); ligatures/kerning shifting suffix baseline after splitting mid-word -> compute exact advance width of removed prefix via `computeTextAdvanceWidth` (`encoding.ts`) before placing suffix! Also warn honestly on unsupported vector shading/complex patterns intersecting the box.
-6. **Test Plan:** Adversarial redaction tests: mark middle word of `"Secret SSN 123-45-6789 is confidential"`, apply redaction, verify via `pdfjs-dist` AND raw decompressed `extractPageContentStreamBytes` that `"123-45-6789"` hex/ASCII does NOT exist anywhere in the exported PDF binary, and verify Metadata/XMP removal!
-7. **Effort & Dependencies:** **L**; builds on `lib/pdf/editing-engine/*` and #23.
+#### #30 Permanent redaction — MISSING
+
+Treat permanent redaction as a dedicated project. An export must remove the marked content from the underlying text, vector, and image data. Its design also needs to account for shared objects, hidden layers, attachments, metadata, and previous revisions that could retain the same data.
+
+Before release, test synthetic sensitive markers in each supported content type. Inspect the reopened file through rendering, text extraction, and decoded object inspection. Include shared objects and partial overlaps. Reject unsupported cases before saving and verify that the intended neighboring content is preserved.
 
 #### #31 Cryptographic signatures (PKCS#7/PAdES, certificates, timestamping) & verification — `MISSING`
 1. **Missing/Broken:** No digital signature creation or cryptographic verification.
@@ -663,17 +465,15 @@ Grep across `app/`, `components/`, and `lib/` for `fetch(`, `XMLHttpRequest`, `s
 ## 5. Cross-Cutting Audit
 
 ### 5.1 Performance
-- **PDF.js Web Worker:** Configured cleanly via `pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs"` (`lib/pdf/load-pdf.ts`), keeping PDF parsing and canvas rasterization off the main thread. `activeRenderTasks` cancels superseded zoom/page renders cleanly (`lib/pdf/render-pdf.ts`), and `renderPageThumbnail` zeros `canvas.width = 0; canvas.height = 0;` plus `pageProxy.cleanup()` on finish.
-- **Main-Thread Bottlenecks Observed:**
-  1. `EditorSidebar` (`sidebar.tsx:63-104`) renders thumbnails for **all** pages sequentially on load (no `IntersectionObserver`), locking bandwidth/CPU on 100–500 page files.
-  2. `pdf-lib` executes entirely on the main thread: `analyzePageContent` (`PDFDocument.load(rawBytes)`), `buildSinglePagePreviewPdf` (`PDFDocument.load(rawBytes)` + `copyPages` + `save()` on **every single keystroke/drag commit** in `textEdits` / `imageEdits` via `canvas-area.tsx:249-290`), `mergePDFDocuments`, and `exportModifiedPDF`. Re-parsing a 40 MB `rawBytes` on every subtle move/color tweak causes noticeable UI lag.
-  3. `EditorHistorySnapshot` in `app/editor/page.tsx` stores entire `imageDataUrl` base64 strings directly inside undo/redo arrays without deduplicated asset tables, multiplying memory footprint across rapid image edits.
-  4. `loadPDFDocument` stores `rawBytes` alongside `pdfDocProxy` (duplicating raw file bytes across `pdf.worker` + main thread + every `buildSinglePagePreviewPdf` `.slice()`).
+
+- PDF.js uses a local worker and cancels superseded page renders. Thumbnail rendering follows viewport intersection and evicts distant thumbnails.
+- The editing worker handles page analysis, preview generation, merge, and export with a main-thread fallback. The preview is debounced and source documents are cached.
+- History stores shared image assets by reference. Large-file memory still includes both the editor's source bytes and PDF.js's copy.
 
 ### 5.2 Robustness & Test Corpus
-- **Validation Limits:** Enforce 50 MB max PDF (`DEFAULT_MAX_FILE_SIZE_BYTES`), 25 MB image (`validateImageFile`), 500 pages max (`DEFAULT_MAX_PAGE_COUNT`).
-- **Error Handling:** Rejects empty files, wrong MIME/extensions, encrypted PDFs (`PasswordException` -> clean message), and invalid magic headers (`InvalidPDFException` -> clean message). Multi-stream `PDFArray` `/Contents` supported safely (`content-stream-parser.ts:100`).
-- **Test Corpus Gap:** `tests/fixtures/pdf-fixtures.ts` and unit suites generate synthetic `pdf-lib` PDFs + 10-byte corrupt arrays. There is **no real-world PDF regression corpus** (e.g., Chrome/Skia printouts with `/Differences` + XObjects, LibreOffice/Word ToUnicode subsets, macOS Quartz flipped streams, hybrid cross-reference PDFs, linearized/incremental-update PDFs, AcroForms, or malformed xref recovery fixtures).
+
+- PDF validation allows up to 150 MB and 1,000 pages, with warnings above 50 MB or 300 pages. Individual image uploads are capped at 25 MB.
+- The corpus covers scanned pages, form fields, encryption, corrupt files, RTL text, multicolumn layouts, and long bookmarked PDFs. The test suite exercises load, content analysis, and no-op export.
 
 ### 5.3 Content-Stream Engine Audit
 - **Tokenizer & Parser (`content-stream-parser.ts`):** Handles comments (`%`), nested/escaped literal strings (`\( \) \octal \n \r \t`), hex strings (`<...>`), arrays (`[...]`), nested dicts (`<<...>>`), PDF names with `#XX` decoding, inline images (`BI...ID...EI`), graphics stack (`q/Q/cm`), colors (`rg/g/k/sc/scn`), text positioning (`BT/ET/Tm/Td/TD/T*`), spacing (`Tc/Tw/Tz/TL/Ts/Tr`), text show (`Tj/TJ/'/"`), and nested Form XObject `Do` traversal (`depth < 8` cycle-guarded via `_visitedStreams`).
@@ -685,21 +485,16 @@ Grep across `app/`, `components/`, and `lib/` for `fetch(`, `XMLHttpRequest`, `s
   4. Non-axis-aligned / skewed / rotated text matrices: `TextLayer` wraps bounding boxes cleanly in unrotated screen rects (`pdfRectToScreenRect`) rather than rotated polygon hitboxes.
   5. Moving/resizing Form XObject elements expands `/BBox` generously, and repeated identical `Do` templates split cleanly (`_eN`), though `extractStreamTextOps` in `content-stream-parser.ts` does not pass `cropBoxOffset` down automatically unless `locateTextBlockInStream` adjusts by `cropBoxOffset` (correctly handled cleanly in `locateTextBlockInStream`, though rotated/cropped Form coordinates warrant real-world corpus testing).
 
-### 5.4 Test Coverage Breakdown
-- **Tested (`26` files, `147` tests passing):**
-  - Core PDF libs: `load-pdf.ts`, `page-operations.ts`, `tools.ts`, `export-pdf.ts`, `annotations.ts`, `text-bounds.ts`, `text-extraction.ts`, `font-manager.ts`, `pending-file.ts`, `file-validation.ts`
-  - Editing Engine: `content-stream-parser.ts`, `content-stream-writer.ts`, `encoding.ts`, `text-locator.ts`, `editing-capabilities.ts`, `text-mutator.ts`, `image-extractor.ts`, `image-mutator.ts`, `form-xobject-*`, `preview-builder.ts`
-  - Components: `Dropzone`, `GlobalDropOverlay`, `Button`, `Badge`, `StatusMessage`, `Dialog`, `EditorToolbar`, `TextLayer`, `TextPropertiesPanel`, `TypographyToolbar`, `ImageLayer`, `ImagePropertiesPanel`, `AnnotationLayer`
-- **Untested (`0` dedicated automated tests):**
-  - **All App Router Pages:** `app/page.tsx`, `app/editor/page.tsx` (including `handleUndo`/`handleRedo`, unsaved-changes confirmation modal, `handleReplaceImageFileChange` WebP canvas conversion, keyboard shortcuts), `app/tools/merge/page.tsx`, `app/tools/split/page.tsx`, `app/tools/images-to-pdf/page.tsx`, `app/privacy/page.tsx`
-  - **Orchestrator & Chrome Components:** `EditorCanvasArea` (`canvas-area.tsx`), `EditorSidebar` (`sidebar.tsx` + drag reorder), `EditorTopBar` (`top-bar.tsx`), `Header`, `Footer`, `ToolCard`
-  - **Canvas Render Pipeline & Utils:** `lib/pdf/render-pdf.ts` (`renderPDFPageToCanvas` cancellation / `renderPageThumbnail`), `lib/utils.ts` (`formatBytes`), and non-PNG/JPEG `toEmbeddableDataUrl` browser canvas conversion.
+### 5.4 Test Coverage
+
+- Search, bookmarks, copy, Save As, print, page management, PDF-to-images, theme, and mobile behavior have dedicated P04–P11 suites.
+- The editor shell, canvas, sidebar, tools, PDF editing engine, and PDF round trips have component or integration coverage.
+- Form tests reopen editable and flattened AcroForms, check field types and dropdown export values, and verify flattening after reordering.
+- `overlay-and-text-ux.test.tsx` compares text-box line breaks and baselines with a reopened export, and checks preview and exported image rotation.
 
 ### 5.5 Security & Privacy
-- **Strengths:** Zero remote uploads, zero user tracking/analytics scripts, zero document persistence in LocalStorage/IndexedDB, clean `pdfDocProxy.destroy()` on close/unmount (`load-pdf.ts`, `page.tsx`), `isEvalSupported: false` passed to `pdfjsLib.getDocument` (`load-pdf.ts:78`, `canvas-area.tsx:266`) disabling arbitrary JS evaluation inside PDFs.
-- **Gaps:**
-  - `next.config.ts` configures **no security headers** (`Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `X-Frame-Options`). Tight CSP (`default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; img-src 'self' blob: data:; connect-src 'self';`) would provide verifiable cryptographic/browser proof against future accidental telemetry or XSS exfiltration.
-  - Note: if interactive `/Link` annotations (#41) are added later, untrusted `javascript:`/`data:` schemes must be sanitized strictly.
+
+PDF content processing and export run in the browser, PDF.js disables evaluation, and document disposal releases the PDF.js proxy. Site analytics measures visits and page views. An explicit Content Security Policy with allowances for the app's fonts, workers, and analytics remains open.
 
 ### 5.6 Next.js 16 Specifics
 - `next/font/google` in `app/layout.tsx` avoids runtime Google font requests cleanly.
@@ -707,42 +502,25 @@ Grep across `app/`, `components/`, and `lib/` for `fetch(`, `XMLHttpRequest`, `s
 - **Bundle & SSR Observation:** `load-pdf.ts` and `canvas-area.tsx` import `pdfjs-dist/legacy/build/pdf.mjs` statically at top level. Using dynamic `import("pdfjs-dist/legacy/build/pdf.mjs")` and lazy-loading `@pdf-lib/fontkit` / `pdf-lib` inside client actions keeps `/` landing-page JS lean and prevents server prerender workers from importing heavy browser PDF modules unnecessarily.
 
 ### 5.7 UX Review
-- **Strengths:** Honest empty states, clear capability banners (`Unsupported` / `Subset font` warning with 1-click `Auto-Substitute Font`), floating pill action bars + sticky bottom property panels, Ctrl+Z feedback banners, Global whole-window PDF drag-and-drop.
-- **Gaps:** No granular multi-step progress bars for long exports/merges/thumbnail generation (just spinners `"Exporting..."`/`"Rendering page..."`); `app/page.tsx:86` badge still reads `"Phase 1 UI Shell & Architecture"` and `toolbar.tsx:175` still says `"Overlays are added on top; original PDF text is preserved"`, contradicting Phases 7.1–7.4 direct stream editing; unimplemented shortcut tooltips `(V)/(H)/(+)/(-)` in `toolbar.tsx`; `Reset Zoom` mislabeled as Fit-to-Width while hardcoding `1.0`.
+
+Search, bookmarks, Copy Text, fit controls, print, persistent themes, and page management expose the shipped reader and editor workflows. The remaining UX work includes continuous reading, typography controls for placed text boxes, and keyboard access to canvas movement and resizing.
 
 ---
 
-## 6. Recommended Build Order (Top 10 Features to Build Next)
+## 6. Recommended Build Order
 
-1. **Performance Worker + Lazy Sidebar + Fit-to-Width Fixes (#1 + #2)**  
-   *Why:* Fixes existing broken `fitToWidth`, stops UI stutter on large PDFs and preview re-renders, and provides the Web Worker infrastructure needed by batch/compression/export tools. *Deps:* None.
-2. **Keyboard Shortcuts Wiring, Canvas Text Copy, & Accessibility Fixes (#26 + #6)**  
-   *Why:* Immediately fulfills already-advertised shortcuts `(V)/(H)/(+)/(-)`, enables native canvas text drag-copy (`Ctrl+C`), fixes `hand` drag-to-pan, and traps `Dialog` focus. *Deps:* None.
-3. **Overlay Text & Image Polish + Annotations Suite (#14 + #15 + #13)**  
-   *Why:* Closes obvious editor parity gaps (resizing/rotating added image overlays, resizing/wrapping added text boxes, adding shapes, arrows, underline/strike, sticky notes, stamps). *Deps:* #6 helps markup snapping.
-4. **PDF Search (`Ctrl+F`) & Outline/Bookmarks Sidebar (#5 + #4)**  
-   *Why:* Core reader expectations for navigating real multi-page documents quickly. *Deps:* #6 (`TextLayer`/extraction spans).
-5. **Save-As Filename Dialog, Print, & Insert Blank Page (#10 + #11 + #7)**  
-   *Why:* Completes everyday Basic editing workflows cleanly without extra dependencies. *Deps:* Export pipeline.
-6. **PDF to Images (`PNG/JPG` + DPI) & Split Every N Pages (#20 + #9)**  
-   *Why:* Rounds out `/tools/*` utility suite cleanly using `pdfjs-dist` + single shared lightweight dependency (`jszip`). *Deps:* `jszip`.
-7. **Visual Signature Modal — Draw / Type / Upload (#18)**  
-   *Why:* High-demand PDF workflow requiring zero new packages (canvas pad + PNG dataUrl -> #15 overlay placement). *Deps:* #15 (overlay resize).
-8. **Interactive AcroForm Filling & Flattening (#17)**  
-   *Why:* Unlocks filling tax/application/contract forms cleanly using built-in `pdf-lib` + `pdfjs-dist` widget bounds. *Deps:* None (prerequisite for #32 Form Creation).
-9. **Password Protect / Unlock & Repair via `qpdf-wasm` (#22 + #37 + #39)**  
-   *Why:* Solves `pdf-lib`'s biggest core gap (encrypted PDFs, permissions, corrupt xref repair, linearization) with one shared Apache-2.0 WASM module loaded lazily on demand. *Deps:* `qpdf-wasm` (lazy dynamic import).
-10. **True Permanent Region Redaction + Metadata Editor/Scrubber (#23 + #30)**  
-    *Why:* Evolves existing content-stream deletion into verified privacy-grade redaction (partial span splitting, vector/image pixel blacking, and `/Info`/XMP scrubbing). *Deps:* #23 metadata editing.
+1. Extend overlay typography and add underline, strikethrough, notes, shapes, and arrows (#13, #14).
+2. Add visual signatures and extend form support where needed (#18).
+3. Add metadata editing (#23). Develop permanent redaction as a separate project with its own acceptance tests (#30).
+4. Evaluate password protection, malformed-file recovery, and linearization (#22, #37, #39).
+5. Add a continuous reader and test performance at the file limits (#1, #2).
 
 ---
 
 ## 7. Risks & Technical Debt
 
-1. **Main-Thread `PDFDocument.load` Bottleneck in Live Preview:** `EditorCanvasArea` calls `buildSinglePagePreviewPdf(rawBytes, ...)` whenever `textEdits` or `imageEdits` changes, re-parsing the entire PDF binary each time (`canvas-area.tsx:261-265`). On >25 MB PDFs, dragging text/images will lag without caching the parsed source document in a Web Worker or reusing copied page buffers.
-2. **UI Copy Drift vs Implemented Capabilities:** `app/page.tsx:86` still displays `"Phase 1 UI Shell & Architecture"`, `components/editor/toolbar.tsx:175` claims `"original PDF text is preserved"`, and `toolbar.tsx` tooltips list unimplemented shortcuts `(V)/(H)/(+)/(-)`.
-3. **`fitToWidth` Dead Code & Unwired Tool Mode:** `app/editor/page.tsx` maintains `fitToWidth` state and passes it to `EditorCanvasArea`, which ignores it; `"hand"` tool only sets `cursor-grab` without implementing drag-to-scroll.
-4. **Asset Duplication & WOFF Upload Gap:** `app/editor/page.tsx` duplicates canvas-to-PNG conversion (`toEmbeddableDataUrl`) alongside `lib/pdf/tools.ts` (`readImageFileAsBytes`), and `export-pdf.ts` duplicates PNG/JPG embedding alongside `image-mutator.ts` (`embedImageDataUrl`). Meanwhile `typography-toolbar.tsx` allows selecting `.woff` files that `@pdf-lib/fontkit` cannot directly embed if compressed.
-5. **Inline Image Heuristic & Shared-Glyph Width Assumptions:** `tokenizeContentStream` (`content-stream-parser.ts:496-519`) scans raw binary inline images for `\sEI[\sdelim]`, which can mis-split rare raw binary payloads containing those byte sequences; `computeTextAdvanceWidth` (`encoding.ts:782`) estimates CID glyph widths heuristically (`0.55 * fontSize`), which can shift dependent sibling `Tj` ops on proportional Type0 fonts when edited inside a shared `BT..ET` block.
-6. **App Router Integration Blind Spot in Tests:** All 147 unit/component tests pass, **but zero automated tests exercise `app/editor/page.tsx`**, `EditorCanvasArea`, `EditorSidebar`, `EditorTopBar`, or `lib/pdf/render-pdf.ts` end-to-end (leaving Undo/Redo state edge cases and `fitToWidth` drift unverified by CI).
-7. **CSP & Next.js Version Advisory:** `next.config.ts` lacks strict browser Content Security Policy headers, and Next.js `16.4.3` triggers a built-in security advisory during `next build`.
+- Representative large-file timing and memory measurements remain open. Browser worker failures can fall back to the main thread.
+- Inline-image termination and estimated CID glyph advances can affect content-stream editing in unusual PDFs.
+- Added text boxes use standard PDF fonts. Their placement and wrapping match export for supported glyphs. Custom fonts, alignment, and post-placement typography remain open.
+- The Canvas and App Router suites cover editor actions through rendered components. Additional browser coverage can exercise real clipboard, print, save-picker, and touch behavior.
+- The current Next.js build reports a security advisory. Browser security headers remain open.

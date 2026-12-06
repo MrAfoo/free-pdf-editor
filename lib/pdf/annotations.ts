@@ -18,6 +18,19 @@ export interface Rect {
   height: number;
 }
 
+export function normalizeImageRotation(angle: number): number {
+  if (!Number.isFinite(angle)) return 0;
+  const remainder = angle % 360;
+  return remainder < 0 ? remainder + 360 : remainder || 0;
+}
+
+export function rotateOffset({ x, y }: Point, degrees: number): Point {
+  const radians = (degrees * Math.PI) / 180;
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  return { x: x * cos - y * sin, y: x * sin + y * cos };
+}
+
 /**
  * Transforms viewport/screen coordinates (CSS pixels relative to canvas top-left)
  * into intrinsic PDF point coordinates (72 pt/in, origin bottom-left of unrotated page).

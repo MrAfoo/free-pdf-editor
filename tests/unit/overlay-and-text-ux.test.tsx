@@ -12,6 +12,10 @@ import {
   ToolSettings,
 } from "@/types/pdf";
 import type { EditingCapability } from "@/lib/pdf/editing-engine";
+import { extractImagesFromPdfBytes } from "@/lib/pdf/editing-engine";
+import { exportModifiedPDF } from "@/lib/pdf/export-pdf";
+import { loadPDFDocument } from "@/lib/pdf/load-pdf";
+import { createSinglePagePdf } from "@/tests/fixtures/pdf-fixtures";
 
 const defaultToolSettings: ToolSettings = {
   strokeColor: "#000000",
@@ -64,6 +68,98 @@ function StatefulAnnotationHarness({
 }
 
 describe("AnnotationLayer Overlay Editor & Delete UX", () => {
+  it.each([0, 90] as const)("matches exported line wrapping and baselines at page rotation %i", async (rotation) => {
+    const box: TextAnnotation = {
+      id: "wrapped", type: "text", pageIndex: 0, x: 48, y: 600, width: 30,
+      height: 90, fontFamily: "Courier", fontSize: 10, color: "#000000",
+      text: "One two\r\n\r\nabcdefgh", createdAt: 0,
+    };
+    render(
+      <AnnotationLayer
+        pageIndex={0} rotation={rotation} dimensions={{ width: 612, height: 792 }}
+        zoom={1.5} activeTool="select" toolSettings={defaultToolSettings}
+        annotations={[box]} selectedAnnotationId={null}
+        onSelectAnnotation={vi.fn()} onAddAnnotation={vi.fn()}
+        onUpdateAnnotation={vi.fn()} onDeleteAnnotation={vi.fn()}
+      />
+    );
+    const svg = screen.getByRole("img", { name: "One two abcdefgh" });
+    const previewLines = [...svg.querySelectorAll("text")].map((line) => ({
+      text: line.textContent,
+      baseline: Number(line.getAttribute("y")),
+    }));
+    expect(previewLines.map((line) => line.text)).toEqual(["One", "two", "", "abcde", "fgh"]);
+    expect(svg.parentElement?.style.transform).toContain(`rotate(${rotation}deg)`);
+
+    const bytes = await exportModifiedPDF({
+      originalBytes: await createSinglePagePdf(),
+      pages: [{ pageIndex: 0, pageNumber: 1, rotation, dimensions: { width: 612, height: 792 }, isDeleted: false }],
+      annotations: [box],
+    });
+    const loaded = await loadPDFDocument(bytes);
+    try {
+      const page = await loaded.pdfDocProxy.getPage(1);
+      const { items } = await page.getTextContent();
+      expect(page.rotate).toBe(rotation);
+      expect(items.flatMap((item) => "str" in item && item.str ? [{
+        text: item.str,
+        baseline: box.y + box.height - item.transform[5],
+      }] : [])).toEqual(previewLines.filter((line) => line.text));
+    } finally {
+      await loaded.destroy();
+    }
+  });
+
+  it("rotates an image overlay in place and keeps its center in the exported PDF", async () => {
+    const image: ImageAnnotation = {
+      id: "rotation", type: "image", pageIndex: 0, x: 100, y: 300, width: 80,
+      height: 40, originalWidth: 2, originalHeight: 1, aspectRatio: 2, createdAt: 0,
+      imageDataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    };
+    const onUpdate = vi.fn<(annotation: ImageAnnotation) => void>();
+    const show = (annot: ImageAnnotation) => (
+      <AnnotationLayer
+        pageIndex={0} rotation={90} dimensions={{ width: 612, height: 792 }}
+        zoom={1.5} activeTool="select" toolSettings={defaultToolSettings}
+        annotations={[annot]} selectedAnnotationId={annot.id}
+        onSelectAnnotation={vi.fn()} onAddAnnotation={vi.fn()}
+        onUpdateAnnotation={(update) => { if (update.type === "image") onUpdate(update); }}
+        onDeleteAnnotation={vi.fn()}
+      />
+    );
+    const view = render(show(image));
+    const surface = screen.getByAltText("Overlay Image").parentElement;
+    expect(surface?.style.transform).toContain("rotate(90deg)");
+    fireEvent.click(screen.getByRole("button", { name: "Rotate image clockwise 90 degrees" }));
+    expect(onUpdate).toHaveBeenLastCalledWith({ ...image, rotation: 90 });
+    view.rerender(show(onUpdate.mock.calls[0][0]));
+    const corner = screen.getByLabelText("Resize bottom-right corner");
+    fireEvent.pointerDown(corner, { button: 0, clientX: 300, clientY: 250 });
+    fireEvent.pointerMove(window, { clientX: 270, clientY: 250 });
+    fireEvent.pointerUp(window, { clientX: 270, clientY: 250 });
+    expect(onUpdate).toHaveBeenLastCalledWith(expect.objectContaining({
+      rotation: 90, width: 100, height: 50,
+    }));
+    const angle = screen.getByRole("spinbutton", { name: "Image rotation in degrees" });
+    fireEvent.change(angle, { target: { value: "-30" } });
+    fireEvent.blur(angle);
+    const edited = onUpdate.mock.lastCall![0];
+    expect(edited).toEqual({ ...image, rotation: 330 });
+    view.rerender(show(edited));
+    expect(surface?.style.transform).toContain("rotate(420deg)");
+    expect(surface?.style.width).toBe("120px");
+    expect(surface?.style.height).toBe("60px");
+
+    const bytes = await exportModifiedPDF({
+      originalBytes: await createSinglePagePdf(),
+      pages: [{ pageIndex: 0, pageNumber: 1, rotation: 90, dimensions: { width: 612, height: 792 }, isDeleted: false }],
+      annotations: [edited],
+    });
+    const [embedded] = await extractImagesFromPdfBytes(bytes, 0);
+    expect(embedded.rotationDegrees).toBe(30);
+    expect(embedded.bounds.x + embedded.bounds.width / 2).toBeCloseTo(140);
+    expect(embedded.bounds.y + embedded.bounds.height / 2).toBeCloseTo(320);
+  });
   const originalSetPointerCapture = HTMLElement.prototype.setPointerCapture;
   const originalHasPointerCapture = HTMLElement.prototype.hasPointerCapture;
   const originalReleasePointerCapture = HTMLElement.prototype.releasePointerCapture;
@@ -104,7 +200,7 @@ describe("AnnotationLayer Overlay Editor & Delete UX", () => {
     fireEvent.click(doneBtn);
 
     expect(screen.queryByLabelText("Edit text overlay")).toBeNull();
-    expect(screen.getByText("Updated Overlay Text")).toBeTruthy();
+    expect(screen.getByLabelText("Updated Overlay Text")).toBeTruthy();
     expect(screen.getByTestId("annotation-count").textContent).toBe("1");
 
     // Reopen editor via floating bar Edit button and cancel via × (Close)
@@ -120,7 +216,7 @@ describe("AnnotationLayer Overlay Editor & Delete UX", () => {
     fireEvent.click(cancelBtn);
 
     expect(screen.queryByLabelText("Edit text overlay")).toBeNull();
-    expect(screen.getByText("Updated Overlay Text")).toBeTruthy();
+    expect(screen.getByLabelText("Updated Overlay Text")).toBeTruthy();
 
     // Reopen editor again, change text, then click empty canvas to save & close without stacking
     const editBtn2 = screen.getByLabelText("Edit text content");
@@ -132,7 +228,7 @@ describe("AnnotationLayer Overlay Editor & Delete UX", () => {
     fireEvent.pointerDown(layer, { button: 0, clientX: 300, clientY: 300 });
 
     expect(screen.queryByLabelText("Edit text overlay")).toBeNull();
-    expect(screen.getByText("Saved On Outside Click")).toBeTruthy();
+    expect(screen.getByLabelText("Saved On Outside Click")).toBeTruthy();
     expect(screen.getByTestId("annotation-count").textContent).toBe("1");
   });
 

@@ -5,6 +5,7 @@ import type {
   ImageAnnotation,
   PDFPageInfo,
 } from "@/types/pdf";
+import type { FormEdits } from "@/lib/pdf/form-fields";
 
 export interface ImageAssetStore {
   idToUrl: Map<string, string>;
@@ -17,6 +18,7 @@ export interface HydratedEditorHistorySnapshot {
   annotations: Annotation[];
   textEdits: ExistingTextEdit[];
   imageEdits: ExistingImageEdit[];
+  formEdits?: FormEdits;
 }
 
 export type DehydratedImageAnnotation = Omit<ImageAnnotation, "imageDataUrl"> & {
@@ -39,6 +41,7 @@ export interface DehydratedEditorHistorySnapshot {
   >;
   textEdits: ExistingTextEdit[];
   imageEdits: DehydratedExistingImageEdit[];
+  formEdits?: FormEdits;
 }
 
 export function createImageAssetStore(): ImageAssetStore {
@@ -109,6 +112,7 @@ export function dehydrateHistorySnapshot(
     annotations: dehydratedAnnotations,
     textEdits: snapshot.textEdits,
     imageEdits: dehydratedImageEdits,
+    ...(snapshot.formEdits && { formEdits: snapshot.formEdits }),
   };
 }
 
@@ -158,5 +162,6 @@ export function rehydrateHistorySnapshot(
     annotations: rehydratedAnnotations,
     textEdits: snapshot.textEdits,
     imageEdits: rehydratedImageEdits,
+    ...(snapshot.formEdits && { formEdits: snapshot.formEdits }),
   };
 }
