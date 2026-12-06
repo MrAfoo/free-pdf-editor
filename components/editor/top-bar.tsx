@@ -14,9 +14,12 @@ import {
   Undo2,
   Redo2,
   Loader2,
+  Search,
+  Printer,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { PDFDocumentMetadata } from "@/types/pdf";
 import { formatBytes } from "@/lib/utils";
 
@@ -27,6 +30,8 @@ export interface EditorTopBarProps {
   onCloseDocument?: () => void;
   onExportClick?: () => void;
   isExporting?: boolean;
+  onPrintClick?: () => void;
+  isPrinting?: boolean;
   canUndo?: boolean;
   canRedo?: boolean;
   onUndo?: () => void;
@@ -34,6 +39,7 @@ export interface EditorTopBarProps {
   isSidebarOpen: boolean;
   onToggleSidebar: () => void;
   hasUnsavedChanges?: boolean;
+  onSearchClick?: () => void;
 }
 
 export function EditorTopBar({
@@ -43,6 +49,8 @@ export function EditorTopBar({
   onCloseDocument,
   onExportClick,
   isExporting = false,
+  onPrintClick,
+  isPrinting = false,
   canUndo = false,
   canRedo = false,
   onUndo,
@@ -50,6 +58,7 @@ export function EditorTopBar({
   isSidebarOpen,
   onToggleSidebar,
   hasUnsavedChanges = false,
+  onSearchClick,
 }: EditorTopBarProps) {
   return (
     <header className="h-14 w-full border-b border-neutral-200 bg-white dark:border-neutral-800 dark:bg-neutral-950 px-3 sm:px-4 flex items-center justify-between shrink-0 select-none z-30">
@@ -133,10 +142,26 @@ export function EditorTopBar({
 
       {/* Right: Actions */}
       <div className="flex items-center gap-2 shrink-0">
+        <ThemeToggle />
         <div className="hidden lg:flex items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400 mr-2">
           <Shield className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
           <span>Local Memory</span>
         </div>
+
+        {document && onSearchClick && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onSearchClick}
+            title="Find in Document (Ctrl+F)"
+            aria-label="Search Document"
+            className="text-xs h-8 px-2 text-neutral-600 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-neutral-100"
+          >
+            <Search className="w-3.5 h-3.5" />
+            <span className="hidden md:inline">Find</span>
+          </Button>
+        )}
 
         {document && onCloseDocument && (
           <Button
@@ -149,6 +174,29 @@ export function EditorTopBar({
           >
             <XCircle className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">Close</span>
+          </Button>
+        )}
+
+        {onPrintClick && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onPrintClick}
+            disabled={!document || isExporting || isPrinting}
+            aria-disabled={!document || isExporting || isPrinting}
+            title={
+              document ? "Print PDF (Ctrl+P)" : "Load a document first to print"
+            }
+            aria-label="Print PDF"
+            className="text-xs h-8 px-2 text-neutral-600 hover:text-neutral-900 dark:text-neutral-300 dark:hover:text-neutral-100 disabled:opacity-40"
+          >
+            {isPrinting ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Printer className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden md:inline">Print</span>
           </Button>
         )}
 

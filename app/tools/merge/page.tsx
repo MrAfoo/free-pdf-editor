@@ -22,8 +22,11 @@ import { Footer } from "@/components/layout/footer";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { StatusMessage } from "@/components/ui/status-message";
-import { mergePDFDocuments, MergeInputItem } from "@/lib/pdf/tools";
-import { downloadPdfBytes } from "@/lib/pdf/export-pdf";
+import { type MergeInputItem } from "@/lib/pdf/tools";
+import { runMergePDFDocuments } from "@/lib/pdf/worker-client";
+import { savePdfBytes, sanitizePdfFilename } from "@/lib/pdf/save-file";
+import { OutputFilenameInput } from "@/components/tools/output-filename-input";
+import { validatePdfFile } from "@/lib/validation/file-validation";
 import { formatBytes } from "@/lib/utils";
 
 interface UploadedPdfItem {
@@ -36,6 +39,7 @@ interface UploadedPdfItem {
 
 export default function MergePdfPage() {
   const [items, setItems] = React.useState<UploadedPdfItem[]>([]);
+  const [outputFilename, setOutputFilename] = React.useState("merged-document.pdf");
   const [isProcessing, setIsProcessing] = React.useState(false);
   const [isReadingFiles, setIsReadingFiles] = React.useState(false);
   const [statusNotice, setStatusNotice] = React.useState<{
@@ -56,20 +60,18 @@ export default function MergePdfPage() {
 
     const newItems: UploadedPdfItem[] = [];
     const errors: string[] = [];
+    const warnings: string[] = [];
 
     for (let i = 0; i < files.length; i++) {
       const file = files[i];
+      const validation = validatePdfFile(file);
 
-      // Validate PDF MIME / extension
-      if (!file.name.toLowerCase().endsWith(".pdf") && file.type !== "application/pdf") {
-        errors.push(`"${file.name}" is not a PDF file.`);
+      if (!validation.valid) {
+        errors.push(`"${file.name}": ${validation.error || "Invalid PDF file."}`);
         continue;
       }
-
-      // Max size limit: 50MB
-      if (file.size > 50 * 1024 * 1024) {
-        errors.push(`"${file.name}" exceeds the 50 MB limit.`);
-        continue;
+      if (validation.warning) {
+        warnings.push(`"${file.name}": ${validation.warning}`);
       }
 
       try {
@@ -102,6 +104,11 @@ export default function MergePdfPage() {
         type: "error",
         message: errors.join(" "),
       });
+    } else if (warnings.length > 0) {
+      setStatusNotice({
+        type: "warning",
+        message: warnings.join(" "),
+      });
     }
 
     setIsReadingFiles(false);
@@ -109,14 +116,19 @@ export default function MergePdfPage() {
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
-    if (e.dataTransfer.files) {
-      handleFiles(e.dataTransfer.files);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      const droppedFiles = Array.from(e.dataTransfer.files);
+      void handleFiles(droppedFiles);
     }
   };
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files) {
-      handleFiles(e.target.files);
+    if (e.target.files && e.target.files.length > 0) {
+      // Snapshot File[] before resetting input value because browsers empty live FileLists in-place.
+      const selectedFiles = Array.from(e.target.files);
+      e.target.value = "";
+      void handleFiles(selectedFiles);
+      return;
     }
     e.target.value = "";
   };
@@ -145,6 +157,15 @@ export default function MergePdfPage() {
       return;
     }
 
+    const sanitizedName = sanitizePdfFilename(outputFilename);
+    if (!sanitizedName.valid) {
+      setStatusNotice({
+        type: "warning",
+        message: sanitizedName.error || "Please provide a valid output filename.",
+      });
+      return;
+    }
+
     setIsProcessing(true);
     setStatusNotice(null);
 
@@ -154,14 +175,17 @@ export default function MergePdfPage() {
         name: item.name,
       }));
 
-      const mergedBytes = await mergePDFDocuments(mergePayload);
+      const mergedBytes = await runMergePDFDocuments(mergePayload);
       const totalPages = items.reduce((acc, curr) => acc + curr.pageCount, 0);
 
-      downloadPdfBytes(mergedBytes, "merged-document.pdf");
+      const saveResult = await savePdfBytes(mergedBytes, sanitizedName.filename);
+      if (saveResult.cancelled) {
+        return;
+      }
 
       setStatusNotice({
         type: "success",
-        message: `Successfully merged ${items.length} documents (${totalPages} total pages) into "merged-document.pdf"!`,
+        message: `Successfully merged ${items.length} documents (${totalPages} total pages) into "${saveResult.filename}"!`,
       });
     } catch (err: unknown) {
       const e = err as { message?: string };
@@ -384,16 +408,29 @@ export default function MergePdfPage() {
 
             {/* Merge CTA */}
             <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-neutral-200 dark:border-neutral-800">
-              <div className="flex items-center gap-2 text-xs text-neutral-500">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                <span>Documents are combined in memory and directly downloaded</span>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3 w-full sm:w-auto">
+                <OutputFilenameInput
+                  id="merge-output-filename"
+                  value={outputFilename}
+                  onChange={setOutputFilename}
+                  disabled={isProcessing}
+                  placeholder="merged-document.pdf"
+                />
+                <div className="flex items-center gap-2 text-xs text-neutral-500">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                  <span>Combined locally in browser memory</span>
+                </div>
               </div>
 
               <Button
                 type="button"
                 variant="primary"
                 size="lg"
-                disabled={items.length < 2 || isProcessing}
+                disabled={
+                  items.length < 2 ||
+                  isProcessing ||
+                  !sanitizePdfFilename(outputFilename).valid
+                }
                 onClick={handleMerge}
                 className="w-full sm:w-auto text-sm px-6 gap-2"
               >

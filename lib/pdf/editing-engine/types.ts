@@ -1,4 +1,4 @@
-import { PDFTextBlock } from "@/types/pdf";
+import { PDFImageBounds, PDFImageItem, PDFTextBlock } from "@/types/pdf";
 
 export type Matrix2D = [number, number, number, number, number, number];
 
@@ -115,6 +115,39 @@ export interface ExtractedStreamTextOp {
   /** Index of preceding positioning operator (Tm / Td / TD) inside same BT..ET, if directly preceding */
   precedingPositionOpIndex: number | null;
   isOnlyTextInBtBlock: boolean;
+  /** Unique identifier of the stream containing this operator ("" = top-level page) */
+  streamKey?: string;
+  /** Ordered Form XObject names from page root to this operator's enclosing stream */
+  streamPath?: string[];
+  /** Operator indices of each enclosing Do call along streamPath */
+  formDoOpIndices?: number[];
+  /** Entry transformation matrix active inside this Form XObject (or identity for page) */
+  outerCtm?: Matrix2D;
+  /** Font resource table active within this operator's enclosing stream */
+  resolvedFontInfo?: FontResourceInfo | null;
+}
+
+export interface ExtractedStreamImageOp {
+  operatorIndex: number;
+  startOpIndex: number;
+  imageKey: string;
+  occurrenceIndex: number;
+  isInlineImage: boolean;
+  isImageMask: boolean;
+  naturalWidth: number;
+  naturalHeight: number;
+  ctmBefore: Matrix2D;
+  bounds: PDFImageBounds;
+  rotationDegrees: number;
+  streamKey: string;
+  streamPath: string[];
+  formDoOpIndices: number[];
+  outerCtm: Matrix2D;
+}
+
+export interface PageContentAnalysis {
+  capabilitiesByBlockId: Record<string, EditingCapability>;
+  images: PDFImageItem[];
 }
 
 export interface StreamExtractionSummary {
@@ -136,6 +169,7 @@ export interface TextEditLocation {
 
 export interface EditingCapability {
   canEditText: boolean;
+  useReplacementFontOnEdit?: boolean;
   canDelete: boolean;
   canMove: boolean;
   canStyle: boolean;

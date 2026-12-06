@@ -1,10 +1,9 @@
-import { degrees, PDFDocument, PDFFont, PDFPage } from "pdf-lib";
+import { PDFDocument, PDFFont, PDFPage } from "pdf-lib";
 import { ExistingTextEdit, ExistingTextStyleEdit } from "@/types/pdf";
 import { hexToRgb } from "@/lib/pdf/annotations";
 import { embedFontForStyle } from "@/lib/pdf/font-manager";
 import {
-  bytesToLatin1,
-  extractPageContentStreamBytes,
+  ExtractStreamOpsOptions,
   extractStreamTextOps,
   getPageCropBoxOffset,
   inverseTransformDelta,
@@ -16,14 +15,19 @@ import {
   buildTextShowSequence,
   formatPdfNumber,
   formatTmOperator,
-  writePageContentStream,
 } from "./content-stream-writer";
 import { evaluateBlockCapability } from "./editing-capabilities";
 import {
   encodeTextToPdfBytes,
+  inspectFontsFromResources,
   inspectPageFonts,
   validateTextForFont,
 } from "./encoding";
+import { PageStreamSession } from "./form-xobject-session";
+import {
+  invertAffineMatrix,
+  registerResourceInResourcesDict,
+} from "./form-xobject-utils";
 import { locateTextBlockInStream } from "./text-locator";
 import {
   ContentStreamOperator,
@@ -46,19 +50,7 @@ const FILL_COLOR_OPERATORS = new Set(["rg", "g", "k", "sc", "scn"]);
  * Computes the inverse of an invertible 2D affine matrix [a, b, c, d, e, f].
  */
 export function invertMatrix2D(m: Matrix2D): Matrix2D {
-  const [a, b, c, d, e, f] = m;
-  const det = a * d - b * c;
-  if (Math.abs(det) < 1e-8) {
-    return [1, 0, 0, 1, 0, 0];
-  }
-  const invDet = 1 / det;
-  const ia = d * invDet;
-  const ib = -b * invDet;
-  const ic = -c * invDet;
-  const id = a * invDet;
-  const ie = (c * f - d * e) * invDet;
-  const ifVal = (b * e - a * f) * invDet;
-  return [ia, ib, ic, id, ie, ifVal];
+  return invertAffineMatrix(m);
 }
 
 function findNextDependentSiblingOp(
@@ -173,7 +165,8 @@ export function applySingleTextEditToRawStream(
   fontMap: Map<string, FontResourceInfo>,
   pageNode?: PDFPage["node"],
   cropBoxOffset: { x: number; y: number } = { x: 0, y: 0 },
-  fontSubstitution?: FontSubstitutionOverride
+  fontSubstitution?: FontSubstitutionOverride,
+  extractOptions?: ExtractStreamOpsOptions
 ): { rawText: string; applied: boolean; warning?: string; error?: string } {
   const isDeleted = edit.isDeleted;
   const isReplaced = !isDeleted && edit.currentText !== edit.originalBlock.text;
@@ -189,7 +182,7 @@ export function applySingleTextEditToRawStream(
   }
 
   const parsed = parseContentStream(rawText);
-  const summary = extractStreamTextOps(parsed, fontMap, pageNode);
+  const summary = extractStreamTextOps(parsed, fontMap, pageNode, extractOptions);
   const location: TextEditLocation | null = locateTextBlockInStream(
     edit.originalBlock,
     summary.textOps,
@@ -214,6 +207,12 @@ export function applySingleTextEditToRawStream(
   const matchedIndices = new Set(matchedOps.map((o) => o.operatorIndex));
   const firstOp = matchedOps[0];
   const lastOp = matchedOps[matchedOps.length - 1];
+  // A visual line can span several BT/ET objects. Rewrite its individual
+  // text-show operators when the whole line does not belong to one object.
+  const canRewriteTextObject =
+    firstOp.btBlockIndex >= 0 &&
+    firstOp.btBlockIndex === lastOp.btBlockIndex &&
+    !location.btBlockSharedWithOtherText;
   const operators = parsed.operators;
   const patches: StreamPatch[] = [];
 
@@ -327,7 +326,7 @@ export function applySingleTextEditToRawStream(
 
   // --- DELETE ---
   if (isDeleted) {
-    if (!location.btBlockSharedWithOtherText && firstOp.btBlockIndex >= 0) {
+    if (canRewriteTextObject) {
       const startBt = operators[firstOp.btStartOpIndex];
       const endBt = operators[firstOp.btEndOpIndex];
       patches.push({
@@ -356,7 +355,7 @@ export function applySingleTextEditToRawStream(
   // --- EXTRACT TO ISOLATED q BT..ET Q IF SHARED BT..ET HAS MOVE OR STYLE CHANGE ---
   if (
     (isMoved || Boolean(fontSubstitution) || hasFontSizeOverride || hasColorOverride) &&
-    (location.btBlockSharedWithOtherText || firstOp.btBlockIndex < 0)
+    !canRewriteTextObject
   ) {
     // 1. Remove original matched ops from shared BT block without disturbing siblings
     for (const mOp of matchedOps) {
@@ -418,6 +417,20 @@ export function applySingleTextEditToRawStream(
       for (let k = 0; k < matchedOps.length; k++) {
         const frag = matchedOps[k];
         if (k > 0) {
+          const previous = matchedOps[k - 1];
+          if (
+            frag.fontKey &&
+            (frag.fontKey !== previous.fontKey || frag.fontSize !== previous.fontSize)
+          ) {
+            const size = hasFontSizeOverride && firstOp.fontSize !== 0
+              ? frag.fontSize * (targetTfSize / firstOp.fontSize)
+              : frag.fontSize;
+            lines.push(`/${frag.fontKey} ${formatPdfNumber(size)} Tf`);
+          }
+          const color = frag.stateBefore.fillColorCommand;
+          if (!hasColorOverride && color && color !== previous.stateBefore.fillColorCommand) {
+            lines.push(color);
+          }
           const fragShiftedEff: Matrix2D = [
             frag.effectiveMatrix[0],
             frag.effectiveMatrix[1],
@@ -667,6 +680,136 @@ export function applySingleTextEditToRawStream(
   };
 }
 
+function isActiveTextEdit(e: ExistingTextEdit): boolean {
+  return (
+    e.isDeleted ||
+    e.currentText !== e.originalBlock.text ||
+    Math.abs(e.deltaX) > 1e-3 ||
+    Math.abs(e.deltaY) > 1e-3 ||
+    hasStyleChanges(e.style, e.originalBlock.style.fontSize)
+  );
+}
+
+interface LocatedEditTarget {
+  isFormStream: boolean;
+  streamPath: string[];
+  formDoOpIndices: number[];
+  outerCtm?: Matrix2D;
+}
+
+function locateEditStreamTarget(
+  session: PageStreamSession,
+  page: PDFPage,
+  pageFontMap: Map<string, FontResourceInfo>,
+  edit: ExistingTextEdit,
+  cropBoxOffset: { x: number; y: number }
+): LocatedEditTarget | null {
+  session.syncFormsToContext();
+  const parsed = parseContentStream(session.getPageRawText());
+  const summary = extractStreamTextOps(parsed, pageFontMap, page.node);
+  const location = locateTextBlockInStream(
+    edit.originalBlock,
+    summary.textOps,
+    pageFontMap,
+    cropBoxOffset
+  );
+
+  if (!location || location.matchedOps.length === 0) {
+    return null;
+  }
+
+  const firstOp = location.matchedOps[0];
+  const streamPath = firstOp.streamPath ?? [];
+  return {
+    isFormStream: streamPath.length > 0,
+    streamPath,
+    formDoOpIndices: firstOp.formDoOpIndices ?? [],
+    outerCtm: firstOp.outerCtm,
+  };
+}
+
+function executeEditOnResolvedStream(
+  session: PageStreamSession,
+  page: PDFPage,
+  pageFontMap: Map<string, FontResourceInfo>,
+  edit: ExistingTextEdit,
+  cropBoxOffset: { x: number; y: number },
+  resolvedTarget: LocatedEditTarget | null,
+  fontSubstitution?: FontSubstitutionOverride
+): { applied: boolean; warning?: string; error?: string } {
+  if (!resolvedTarget || !resolvedTarget.isFormStream) {
+    const handle = session.getPageStreamHandle();
+    const step = applySingleTextEditToRawStream(
+      handle.rawText,
+      edit,
+      pageFontMap,
+      page.node,
+      cropBoxOffset,
+      fontSubstitution
+    );
+    if (step.applied) {
+      handle.updateRawText(step.rawText);
+    }
+    return step;
+  }
+
+  const formHandle = session.resolveTargetStream(
+    resolvedTarget.streamPath,
+    resolvedTarget.formDoOpIndices
+  );
+  if (!formHandle) {
+    return {
+      applied: false,
+      error: `Could not resolve Form XObject stream "${resolvedTarget.streamPath.join("/")}" for text editing.`,
+    };
+  }
+
+  const formFontMap = inspectFontsFromResources(formHandle.resourcesDict, pageFontMap);
+  const step = applySingleTextEditToRawStream(
+    formHandle.rawText,
+    edit,
+    formFontMap,
+    page.node,
+    cropBoxOffset,
+    fontSubstitution,
+    {
+      initialCtm: resolvedTarget.outerCtm,
+      traverseFormXObjects: false,
+      _resources: formHandle.resourcesDict,
+    }
+  );
+
+  if (step.applied) {
+    formHandle.updateRawText(step.rawText);
+    if (!edit.isDeleted && resolvedTarget.outerCtm) {
+      const sizeScale =
+        edit.style?.fontSize && edit.originalBlock.style.fontSize > 0
+          ? edit.style.fontSize / edit.originalBlock.style.fontSize
+          : 1;
+      const lenRatio =
+        edit.originalBlock.text.length > 0
+          ? Math.max(1, edit.currentText.length / edit.originalBlock.text.length)
+          : 1;
+      const estW =
+        Math.max(edit.originalBlock.bounds.width * sizeScale * lenRatio, edit.originalBlock.bounds.width) +
+        24;
+      const estH = Math.max(edit.originalBlock.bounds.height * sizeScale, 16) + 12;
+
+      formHandle.expandBBoxIfForm(
+        {
+          x: edit.originalBlock.bounds.x + cropBoxOffset.x + edit.deltaX - 4,
+          y: edit.originalBlock.bounds.y + cropBoxOffset.y + edit.deltaY - 6,
+          width: estW,
+          height: estH,
+        },
+        resolvedTarget.outerCtm
+      );
+    }
+  }
+
+  return step;
+}
+
 /**
  * Synchronous page edit applicator (kept for backwards compatibility when no async
  * font substitution is requested).
@@ -676,14 +819,7 @@ export function applyTextEditsToPage(
   page: PDFPage,
   pageEdits: ExistingTextEdit[]
 ): TextEditResult {
-  const activeEdits = pageEdits.filter(
-    (e) =>
-      e.isDeleted ||
-      e.currentText !== e.originalBlock.text ||
-      Math.abs(e.deltaX) > 1e-3 ||
-      Math.abs(e.deltaY) > 1e-3 ||
-      hasStyleChanges(e.style, e.originalBlock.style.fontSize)
-  );
+  const activeEdits = pageEdits.filter(isActiveTextEdit);
 
   if (activeEdits.length === 0) {
     return {
@@ -694,34 +830,39 @@ export function applyTextEditsToPage(
     };
   }
 
-  const fontMap = inspectPageFonts(page.node);
   const cropBoxOffset = getPageCropBoxOffset(page.node);
-  const initialBytes = extractPageContentStreamBytes(page.node);
-  let currentRawText = bytesToLatin1(initialBytes);
-
+  const session = new PageStreamSession(pdfDoc, page);
   let appliedCount = 0;
   const warnings: string[] = [];
   const errors: string[] = [];
 
   for (const edit of activeEdits) {
-    const step = applySingleTextEditToRawStream(
-      currentRawText,
+    const pageFontMap = inspectPageFonts(page.node);
+    const resolvedTarget = locateEditStreamTarget(
+      session,
+      page,
+      pageFontMap,
       edit,
-      fontMap,
-      page.node,
       cropBoxOffset
+    );
+    const step = executeEditOnResolvedStream(
+      session,
+      page,
+      pageFontMap,
+      edit,
+      cropBoxOffset,
+      resolvedTarget
     );
 
     if (step.error) errors.push(step.error);
     if (step.warning) warnings.push(step.warning);
     if (step.applied) {
-      currentRawText = step.rawText;
       appliedCount++;
     }
   }
 
   if (appliedCount > 0) {
-    writePageContentStream(pdfDoc, page, currentRawText);
+    session.flush();
   }
 
   return {
@@ -734,21 +875,15 @@ export function applyTextEditsToPage(
 
 /**
  * Async Phase 7.3 page edit applicator supporting Standard 14 and @pdf-lib/fontkit
- * TTF/OTF font embedding, font substitution, color, size, bold, and italic styling.
+ * TTF/OTF font embedding, font substitution, color, size, bold, italic styling,
+ * and nested Form XObject (`Subtype /Form`) text mutation.
  */
 export async function applyTextEditsToPageAsync(
   pdfDoc: PDFDocument,
   page: PDFPage,
   pageEdits: ExistingTextEdit[]
 ): Promise<TextEditResult> {
-  const activeEdits = pageEdits.filter(
-    (e) =>
-      e.isDeleted ||
-      e.currentText !== e.originalBlock.text ||
-      Math.abs(e.deltaX) > 1e-3 ||
-      Math.abs(e.deltaY) > 1e-3 ||
-      hasStyleChanges(e.style, e.originalBlock.style.fontSize)
-  );
+  const activeEdits = pageEdits.filter(isActiveTextEdit);
 
   if (activeEdits.length === 0) {
     return {
@@ -760,16 +895,24 @@ export async function applyTextEditsToPageAsync(
   }
 
   const cropBoxOffset = getPageCropBoxOffset(page.node);
-  const initialBytes = extractPageContentStreamBytes(page.node);
-  let currentRawText = bytesToLatin1(initialBytes);
+  const session = new PageStreamSession(pdfDoc, page);
 
-  // Cache newly registered font resource keys per embedded PDFFont on this page
-  const pageFontKeyCache = new Map<PDFFont, string>();
+  // Cache registered font keys per (target stream cacheKey + PDFFont)
+  const streamFontKeyCache = new Map<string, string>();
   let appliedCount = 0;
   const warnings: string[] = [];
   const errors: string[] = [];
 
   for (const edit of activeEdits) {
+    const initialPageFontMap = inspectPageFonts(page.node);
+    const resolvedTarget = locateEditStreamTarget(
+      session,
+      page,
+      initialPageFontMap,
+      edit,
+      cropBoxOffset
+    );
+
     const style = edit.style;
     const needsFontSubstitution =
       !edit.isDeleted &&
@@ -795,14 +938,40 @@ export async function applyTextEditsToPageAsync(
         customFontId: style.customFontId,
       });
 
-      let fontKey = pageFontKeyCache.get(embedded.pdfFont);
-      if (!fontKey) {
-        const fontNameObj = page.node.newFontDictionary(
-          embedded.pdfFont.name,
-          embedded.pdfFont.ref
+      let fontKey: string | undefined;
+      if (resolvedTarget && resolvedTarget.isFormStream) {
+        const formHandle = session.resolveTargetStream(
+          resolvedTarget.streamPath,
+          resolvedTarget.formDoOpIndices
         );
-        fontKey = fontNameObj.decodeText().replace(/^\//, "");
-        pageFontKeyCache.set(embedded.pdfFont, fontKey);
+        if (formHandle) {
+          const cacheId = `${formHandle.cacheKey}::${embedded.pdfFont.ref.tag}`;
+          fontKey = streamFontKeyCache.get(cacheId);
+          if (!fontKey) {
+            fontKey = registerResourceInResourcesDict(
+              formHandle.resourcesDict,
+              pdfDoc.context,
+              "Font",
+              embedded.pdfFont.name,
+              embedded.pdfFont.ref
+            );
+            streamFontKeyCache.set(cacheId, fontKey);
+          }
+        }
+      }
+
+      if (!fontKey) {
+        session.getPageResources();
+        const pageCacheId = `::${embedded.pdfFont.ref.tag}`;
+        fontKey = streamFontKeyCache.get(pageCacheId);
+        if (!fontKey) {
+          const fontNameObj = page.node.newFontDictionary(
+            embedded.pdfFont.name,
+            embedded.pdfFont.ref
+          );
+          fontKey = fontNameObj.decodeText().replace(/^\//, "");
+          streamFontKeyCache.set(pageCacheId, fontKey);
+        }
       }
 
       substitution = {
@@ -811,26 +980,26 @@ export async function applyTextEditsToPageAsync(
       };
     }
 
-    const fontMap = inspectPageFonts(page.node);
-    const step = applySingleTextEditToRawStream(
-      currentRawText,
+    const updatedPageFontMap = inspectPageFonts(page.node);
+    const step = executeEditOnResolvedStream(
+      session,
+      page,
+      updatedPageFontMap,
       edit,
-      fontMap,
-      page.node,
       cropBoxOffset,
+      resolvedTarget,
       substitution
     );
 
     if (step.error) errors.push(step.error);
     if (step.warning) warnings.push(step.warning);
     if (step.applied) {
-      currentRawText = step.rawText;
       appliedCount++;
     }
   }
 
   if (appliedCount > 0) {
-    writePageContentStream(pdfDoc, page, currentRawText);
+    session.flush();
   }
 
   return {
@@ -839,34 +1008,4 @@ export async function applyTextEditsToPageAsync(
     warnings,
     errors,
   };
-}
-
-/**
- * Generates a lightweight single-page PDF binary with current page edits and styles applied
- * for true WYSIWYG live preview rendering via PDF.js without touching original bytes.
- */
-export async function buildSinglePagePreviewPdf(
-  originalBytes: Uint8Array,
-  pageIndex: number,
-  pageEdits: ExistingTextEdit[],
-  rotation: number = 0
-): Promise<Uint8Array> {
-  const sourceDoc = await PDFDocument.load(originalBytes, {
-    ignoreEncryption: false,
-  });
-  const previewDoc = await PDFDocument.create();
-  const [copiedPage] = await previewDoc.copyPages(sourceDoc, [pageIndex]);
-
-  const result = await applyTextEditsToPageAsync(
-    previewDoc,
-    copiedPage,
-    pageEdits
-  );
-  if (!result.success && result.appliedEditsCount === 0 && result.errors.length > 0) {
-    throw new Error(result.errors[0]);
-  }
-
-  copiedPage.setRotation(degrees(rotation));
-  previewDoc.addPage(copiedPage);
-  return await previewDoc.save();
 }

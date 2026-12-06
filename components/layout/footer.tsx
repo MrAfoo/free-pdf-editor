@@ -89,6 +89,14 @@ export function Footer() {
               </li>
               <li>
                 <Link
+                  href="/tools/pdf-to-images"
+                  className="text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100 transition-colors"
+                >
+                  PDF to Images
+                </Link>
+              </li>
+              <li>
+                <Link
                   href="/privacy"
                   className="text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 font-medium transition-colors"
                 >

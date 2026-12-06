@@ -4,6 +4,7 @@ import * as React from "react";
 import {
   MousePointer,
   Hand,
+  Copy,
   Type,
   Image as ImageIcon,
   PenTool,
@@ -11,12 +12,17 @@ import {
   ZoomIn,
   ZoomOut,
   Maximize2,
+  MoveHorizontal,
+  RotateCcw,
   RotateCw,
   MoreHorizontal,
   Info,
+  Keyboard,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { EditorTool, ToolSettings } from "@/types/pdf";
+
+export type FitViewMode = "none" | "width" | "page";
 
 export interface EditorToolbarProps {
   activeTool: EditorTool;
@@ -25,10 +31,14 @@ export interface EditorToolbarProps {
   onUpdateToolSettings?: (settings: Partial<ToolSettings>) => void;
   onImageUploadClick?: () => void;
   zoom: number;
+  fitMode?: FitViewMode;
   onZoomIn: () => void;
   onZoomOut: () => void;
   onFitToWidth: () => void;
+  onFitToPage?: () => void;
+  onResetZoom?: () => void;
   onRotateCurrentPage?: () => void;
+  onOpenShortcuts?: () => void;
   isDocumentLoaded: boolean;
   className?: string;
 }
@@ -50,10 +60,14 @@ export function EditorToolbar({
   onUpdateToolSettings,
   onImageUploadClick,
   zoom,
+  fitMode = "none",
   onZoomIn,
   onZoomOut,
   onFitToWidth,
+  onFitToPage,
+  onResetZoom,
   onRotateCurrentPage,
+  onOpenShortcuts,
   isDocumentLoaded,
   className,
 }: EditorToolbarProps) {
@@ -69,7 +83,7 @@ export function EditorToolbar({
       id: "select",
       label: "Select",
       icon: MousePointer,
-      description: "Select, move, or delete overlays (V)",
+      description: "Select & edit PDF text, embedded images, or overlays (V)",
     },
     {
       id: "hand",
@@ -78,10 +92,16 @@ export function EditorToolbar({
       description: "Drag to pan the document (H)",
     },
     {
+      id: "copy",
+      label: "Copy Text",
+      icon: Copy,
+      description: "Drag-select words to copy (C)",
+    },
+    {
       id: "text",
       label: "Text Overlay",
       icon: Type,
-      description: "Click to add text overlay on top of page",
+      description: "Click to add text overlay on top of page (T)",
     },
     {
       id: "image",
@@ -93,7 +113,7 @@ export function EditorToolbar({
       id: "draw",
       label: "Freehand Pen",
       icon: PenTool,
-      description: "Draw freehand annotations",
+      description: "Draw freehand annotations (D)",
     },
     {
       id: "highlight",
@@ -109,6 +129,8 @@ export function EditorToolbar({
     { label: "Red", hex: "#dc2626" },
     { label: "Green", hex: "#16a34a" },
   ];
+
+  const penPalette = [...colorPalette, { label: "White", hex: "#ffffff" }];
 
   const highlightPalette = [
     { label: "Yellow", hex: "#fbbf24" },
@@ -172,7 +194,7 @@ export function EditorToolbar({
         {/* Notice badge on large screens */}
         <div className="hidden xl:flex items-center gap-1.5 text-[11px] text-neutral-500 bg-neutral-100 dark:bg-neutral-800/80 px-2.5 py-1 rounded-full">
           <Info className="w-3 h-3 text-neutral-400 shrink-0" />
-          <span>Overlays are added on top; original PDF text is preserved</span>
+          <span>Select edits PDF text &amp; images; other tools add overlays</span>
         </div>
 
         {/* Zoom and View Controls */}
@@ -180,7 +202,7 @@ export function EditorToolbar({
           <div className="hidden sm:flex items-center gap-1 border-l border-neutral-200 dark:border-neutral-800 pl-2">
             <button
               type="button"
-              disabled={!isDocumentLoaded || zoom <= 0.5}
+              disabled={!isDocumentLoaded || zoom <= 0.25}
               onClick={onZoomOut}
               title="Zoom Out (-)"
               aria-label="Zoom Out"
@@ -208,11 +230,49 @@ export function EditorToolbar({
               type="button"
               disabled={!isDocumentLoaded}
               onClick={onFitToWidth}
-              title="Reset Zoom / Fit"
-              aria-label="Reset Zoom"
-              className="p-1.5 rounded-md text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed ml-1"
+              title="Fit Width"
+              aria-label="Fit Width"
+              aria-pressed={isDocumentLoaded && fitMode === "width"}
+              className={cn(
+                "px-2 py-1 rounded-md text-[11px] font-medium flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed ml-1 transition-colors",
+                isDocumentLoaded && fitMode === "width"
+                  ? "bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
+                  : "text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800"
+              )}
             >
-              <Maximize2 className="w-4 h-4" />
+              <MoveHorizontal className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Fit Width</span>
+            </button>
+
+            {onFitToPage && (
+              <button
+                type="button"
+                disabled={!isDocumentLoaded}
+                onClick={onFitToPage}
+                title="Fit Page"
+                aria-label="Fit Page"
+                aria-pressed={isDocumentLoaded && fitMode === "page"}
+                className={cn(
+                  "px-2 py-1 rounded-md text-[11px] font-medium flex items-center gap-1 disabled:opacity-40 disabled:cursor-not-allowed transition-colors",
+                  isDocumentLoaded && fitMode === "page"
+                    ? "bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
+                    : "text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800"
+                )}
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">Fit Page</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              disabled={!isDocumentLoaded}
+              onClick={onResetZoom ?? onFitToWidth}
+              title="Reset Zoom to 100% (0)"
+              aria-label="Reset Zoom"
+              className="p-1.5 rounded-md text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
             </button>
           </div>
 
@@ -226,6 +286,18 @@ export function EditorToolbar({
               className="hidden sm:inline-flex p-1.5 rounded-md text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <RotateCw className="w-4 h-4" />
+            </button>
+          )}
+
+          {onOpenShortcuts && (
+            <button
+              type="button"
+              onClick={onOpenShortcuts}
+              title="Keyboard Shortcuts (?)"
+              aria-label="Keyboard Shortcuts"
+              className="hidden sm:inline-flex p-1.5 rounded-md text-neutral-600 hover:bg-neutral-100 dark:text-neutral-400 dark:hover:bg-neutral-800"
+            >
+              <Keyboard className="w-4 h-4" />
             </button>
           )}
 
@@ -251,7 +323,7 @@ export function EditorToolbar({
                 <div className="flex items-center justify-around py-1 border-y border-neutral-100 dark:border-neutral-800">
                   <button
                     type="button"
-                    disabled={!isDocumentLoaded || zoom <= 0.5}
+                    disabled={!isDocumentLoaded || zoom <= 0.25}
                     onClick={onZoomOut}
                     className="p-1.5 text-neutral-700 disabled:opacity-40"
                     aria-label="Zoom out"
@@ -270,13 +342,39 @@ export function EditorToolbar({
                   <button
                     type="button"
                     disabled={!isDocumentLoaded}
-                    onClick={onFitToWidth}
+                    onClick={onResetZoom ?? onFitToWidth}
                     className="p-1.5 text-neutral-700 disabled:opacity-40"
                     aria-label="Reset zoom"
                   >
-                    <Maximize2 className="w-4 h-4" />
+                    <RotateCcw className="w-4 h-4" />
                   </button>
                 </div>
+                <button
+                  type="button"
+                  disabled={!isDocumentLoaded}
+                  onClick={() => {
+                    onFitToWidth();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-2 px-2 py-1.5 text-xs text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-md disabled:opacity-40 mt-1"
+                >
+                  <MoveHorizontal className="w-3.5 h-3.5" />
+                  <span>Fit Width</span>
+                </button>
+                {onFitToPage && (
+                  <button
+                    type="button"
+                    disabled={!isDocumentLoaded}
+                    onClick={() => {
+                      onFitToPage();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 text-xs text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-md disabled:opacity-40"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    <span>Fit Page</span>
+                  </button>
+                )}
                 {onRotateCurrentPage && (
                   <button
                     type="button"
@@ -289,6 +387,19 @@ export function EditorToolbar({
                   >
                     <RotateCw className="w-3.5 h-3.5" />
                     <span>Rotate Current Page</span>
+                  </button>
+                )}
+                {onOpenShortcuts && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenShortcuts();
+                      setMobileMenuOpen(false);
+                    }}
+                    className="w-full flex items-center gap-2 px-2 py-1.5 text-xs text-neutral-700 dark:text-neutral-300 hover:bg-neutral-100 dark:hover:bg-neutral-800 rounded-md"
+                  >
+                    <Keyboard className="w-3.5 h-3.5" />
+                    <span>Keyboard Shortcuts</span>
                   </button>
                 )}
               </div>
@@ -400,12 +511,14 @@ export function EditorToolbar({
                 {/* Pen Color */}
                 <div className="flex items-center gap-1.5 shrink-0">
                   <span className="text-[11px] text-neutral-500">Color:</span>
-                  {colorPalette.map((c) => (
+                  {penPalette.map((c) => (
                     <button
                       key={c.hex}
                       type="button"
                       onClick={() => onUpdateToolSettings?.({ strokeColor: c.hex })}
                       title={c.label}
+                      aria-label={c.label}
+                      aria-pressed={toolSettings.strokeColor === c.hex}
                       className={cn(
                         "w-4 h-4 rounded-full border transition-all",
                         toolSettings.strokeColor === c.hex

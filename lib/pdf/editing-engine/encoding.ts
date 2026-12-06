@@ -427,12 +427,14 @@ function decodePdfStreamToLatin1(streamObj: PDFStream): string {
 }
 
 /**
- * Inspects a PDFPageLeaf's inherited /Resources /Font dictionary to build encoding
- * metadata and glyph tables for every font referenced in the page content stream.
+ * Inspects a PDF /Resources dictionary's /Font entries (with optional parent fallback
+ * for nested Form XObjects) to build encoding metadata and glyph tables.
  */
-export function inspectPageFonts(pageLeaf: PDFPageLeaf): Map<string, FontResourceInfo> {
-  const result = new Map<string, FontResourceInfo>();
-  const resources = pageLeaf.Resources();
+export function inspectFontsFromResources(
+  resources: PDFDict | undefined,
+  inheritedFonts?: Map<string, FontResourceInfo>
+): Map<string, FontResourceInfo> {
+  const result = new Map<string, FontResourceInfo>(inheritedFonts ?? []);
   if (!resources) return result;
 
   const fontDict = resources.lookupMaybe(PDFName.of("Font"), PDFDict);
@@ -516,33 +518,33 @@ export function inspectPageFonts(pageLeaf: PDFPageLeaf): Map<string, FontResourc
         byteToUnicode = new Map(WINANSI_TABLES.byteToUnicode);
         unicodeToCode = new Map(WINANSI_TABLES.unicodeToCode);
       }
+    }
 
-      // Check ToUnicode CMap (overrides or supplements tables for matching and CID lookup)
-      const toUnicodeStream = fDict.lookupMaybe(PDFName.of("ToUnicode"), PDFStream);
-      if (toUnicodeStream) {
-        try {
-          const cmapText = decodePdfStreamToLatin1(toUnicodeStream);
-          const parsed = parseToUnicodeCMap(cmapText);
-          if (parsed.byteToUnicode.size > 0) {
-            hasToUnicode = true;
-            if (parsed.isTwoByte) isTwoByteCID = true;
-            if (subtype === "Type0" || isSubset) {
-              encodingKind = "tounicode";
-              byteToUnicode = parsed.byteToUnicode;
-              unicodeToCode = parsed.unicodeToCode;
-            } else {
-              // Merge CMap entries for decoding accuracy
-              for (const [k, v] of parsed.byteToUnicode.entries()) {
-                byteToUnicode.set(k, v);
-              }
-              for (const [u, k] of parsed.unicodeToCode.entries()) {
-                if (!unicodeToCode.has(u)) unicodeToCode.set(u, k);
-              }
+    // Check ToUnicode CMap (overrides or supplements tables for matching and CID lookup)
+    const toUnicodeStream = fDict.lookupMaybe(PDFName.of("ToUnicode"), PDFStream);
+    if (toUnicodeStream) {
+      try {
+        const cmapText = decodePdfStreamToLatin1(toUnicodeStream);
+        const parsed = parseToUnicodeCMap(cmapText);
+        if (parsed.byteToUnicode.size > 0) {
+          hasToUnicode = true;
+          if (parsed.isTwoByte) isTwoByteCID = true;
+          if (subtype === "Type3" || subtype === "Type0" || isSubset) {
+            if (subtype !== "Type3") encodingKind = "tounicode";
+            byteToUnicode = parsed.byteToUnicode;
+            unicodeToCode = parsed.unicodeToCode;
+          } else {
+            // Merge CMap entries for decoding accuracy
+            for (const [k, v] of parsed.byteToUnicode.entries()) {
+              byteToUnicode.set(k, v);
+            }
+            for (const [u, k] of parsed.unicodeToCode.entries()) {
+              if (!unicodeToCode.has(u)) unicodeToCode.set(u, k);
             }
           }
-        } catch {
-          // Ignore malformed ToUnicode stream and continue safely
         }
+      } catch {
+        // Ignore malformed ToUnicode stream and continue safely
       }
     }
 
@@ -577,6 +579,14 @@ export function inspectPageFonts(pageLeaf: PDFPageLeaf): Map<string, FontResourc
   }
 
   return result;
+}
+
+/**
+ * Inspects a PDFPageLeaf's inherited /Resources /Font dictionary to build encoding
+ * metadata and glyph tables for every font referenced in the page content stream.
+ */
+export function inspectPageFonts(pageLeaf: PDFPageLeaf): Map<string, FontResourceInfo> {
+  return inspectFontsFromResources(pageLeaf.Resources());
 }
 
 /**

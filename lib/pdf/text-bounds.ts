@@ -84,21 +84,26 @@ export function computeItemBounds(
   const transY = transform[5] || 0;
 
   // Descent is typically negative (e.g. -0.2), representing baseline-to-bottom distance
-  let descentRatio = -0.2;
-  if (typeof fontMetrics?.descent === "number") {
-    descentRatio = fontMetrics.descent < 0 ? fontMetrics.descent : -fontMetrics.descent;
-  }
+  const descent = fontMetrics?.descent;
+  const descentRatio =
+    typeof descent === "number" && Number.isFinite(descent) ? -Math.abs(descent) : -0.2;
 
-  const y = transY + descentRatio * fontSize;
   const w = width > 0 ? width : Math.max(1, fontSize * 0.5);
   const h = height > 0 ? Math.max(height, fontSize) : fontSize;
+  const advanceX = scaleX ? (transform[0] / scaleX) * w : w;
+  const advanceY = scaleX ? (transform[1] / scaleX) * w : 0;
+  const upX = scaleY ? transform[2] / scaleY : 0;
+  const upY = scaleY ? transform[3] / scaleY : 1;
+  const bottom = descentRatio * fontSize;
+  const heightX = upX * h;
+  const heightY = upY * h;
 
   return {
     bounds: {
-      x: transX,
-      y,
-      width: w,
-      height: h,
+      x: transX + upX * bottom + Math.min(0, advanceX) + Math.min(0, heightX),
+      y: transY + upY * bottom + Math.min(0, advanceY) + Math.min(0, heightY),
+      width: Math.abs(advanceX) + Math.abs(heightX),
+      height: Math.abs(advanceY) + Math.abs(heightY),
     },
     fontSize: Number(fontSize.toFixed(2)),
   };

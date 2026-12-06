@@ -10,16 +10,109 @@ export interface DialogProps {
   children: React.ReactNode;
 }
 
+const FOCUSABLE_SELECTOR = [
+  "a[href]",
+  "button:not([disabled])",
+  "input:not([disabled])",
+  "select:not([disabled])",
+  "textarea:not([disabled])",
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
+
+function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return [];
+  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) =>
+      !el.hasAttribute("disabled") &&
+      !el.hasAttribute("hidden") &&
+      el.getAttribute("aria-hidden") !== "true" &&
+      el.style.display !== "none" &&
+      el.style.visibility !== "hidden"
+  );
+}
+
 export function Dialog({ open, onOpenChange, children }: DialogProps) {
+  const panelRef = React.useRef<HTMLDivElement>(null);
+  const previousFocusRef = React.useRef<HTMLElement | null>(null);
+  const onOpenChangeRef = React.useRef(onOpenChange);
+
   React.useEffect(() => {
+    onOpenChangeRef.current = onOpenChange;
+  });
+
+  React.useEffect(() => {
+    if (!open) return;
+
+    const previous =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    previousFocusRef.current = previous;
+
+    const panel = panelRef.current;
+    if (panel) {
+      const active = document.activeElement;
+      if (!(active instanceof Node && panel.contains(active))) {
+        const focusables = getFocusableElements(panel);
+        if (focusables.length > 0) {
+          focusables[0].focus();
+        } else {
+          panel.focus();
+        }
+      }
+    }
+
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && open) {
-        onOpenChange?.(false);
+      if (event.key === "Escape") {
+        onOpenChangeRef.current?.(false);
+        return;
+      }
+
+      if (event.key !== "Tab") return;
+
+      const currentPanel = panelRef.current;
+      if (!currentPanel) return;
+      const focusables = getFocusableElements(currentPanel);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        currentPanel.focus();
+        return;
+      }
+
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+
+      if (event.shiftKey) {
+        if (
+          !active ||
+          !currentPanel.contains(active) ||
+          active === first ||
+          active === currentPanel
+        ) {
+          event.preventDefault();
+          last.focus();
+        }
+      } else if (
+        !active ||
+        !currentPanel.contains(active) ||
+        active === last
+      ) {
+        event.preventDefault();
+        first.focus();
       }
     };
+
     window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, onOpenChange]);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      const toRestore = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (toRestore && toRestore.isConnected) {
+        toRestore.focus();
+      }
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -34,7 +127,11 @@ export function Dialog({ open, onOpenChange, children }: DialogProps) {
         onClick={() => onOpenChange?.(false)}
         aria-hidden="true"
       />
-      <div className="relative z-10 w-full max-w-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl shadow-2xl p-6 transition-all animate-in zoom-in-95">
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        className="relative z-10 w-full max-w-lg bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl shadow-2xl p-6 transition-all animate-in zoom-in-95 focus:outline-none"
+      >
         {children}
       </div>
     </div>

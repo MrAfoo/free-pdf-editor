@@ -13,6 +13,7 @@ import {
   AlertTriangle,
   RotateCcw,
   Sparkles,
+  Copy,
 } from "lucide-react";
 import {
   ExistingTextEdit,
@@ -25,6 +26,7 @@ import {
   validateReplacementForCapability,
 } from "@/lib/pdf/editing-engine";
 import { recommendSubstituteFont } from "@/lib/pdf/font-manager";
+import { copyTextToClipboard } from "@/lib/pdf/clipboard";
 import { normalizeFontFamily } from "@/lib/pdf/text-bounds";
 import { TypographyToolbar } from "@/components/editor/typography-toolbar";
 
@@ -35,7 +37,7 @@ export interface TextPropertiesPanelProps {
   capability?: EditingCapability | null;
   openEditTrigger?: number;
   openStyleTrigger?: number;
-  onEditText?: (block: PDFTextBlock, newText: string) => void;
+  onEditText?: (block: PDFTextBlock, newText: string, styleUpdate?: ExistingTextStyleEdit) => void;
   onDeleteBlock?: (block: PDFTextBlock) => void;
   onMoveBlock?: (block: PDFTextBlock, deltaX: number, deltaY: number) => void;
   onStyleBlock?: (block: PDFTextBlock, styleUpdate: ExistingTextStyleEdit) => void;
@@ -93,9 +95,12 @@ function TextPropertiesPanelContent({
   const hasFontSubstitution = Boolean(
     activeStyle?.fontFamily || activeStyle?.customFontId
   );
+  const needsReplacementFont =
+    capability?.useReplacementFontOnEdit && !hasFontSubstitution;
   const canEdit = Boolean(
     onEditText &&
-      (!capability || capability.canEditText || (hasFontSubstitution && capability.canStyle))
+      (!capability || capability.canEditText || needsReplacementFont ||
+        (hasFontSubstitution && capability.canStyle))
   );
   const canDelete = Boolean(
     onDeleteBlock && (!capability || capability.canDelete)
@@ -117,6 +122,29 @@ function TextPropertiesPanelContent({
   );
   const [draftX, setDraftX] = React.useState<string>(String(Math.round(currentX)));
   const [draftY, setDraftY] = React.useState<string>(String(Math.round(currentY)));
+  const [copiedLine, setCopiedLine] = React.useState<boolean>(false);
+  const copyTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  React.useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopyLineText = async () => {
+    const ok = await copyTextToClipboard(currentText);
+    if (ok) {
+      setCopiedLine(true);
+      if (copyTimerRef.current) {
+        clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedLine(false);
+      }, 1500);
+    }
+  };
 
   const isModified = Boolean(
     activeEdit &&
@@ -126,15 +154,6 @@ function TextPropertiesPanelContent({
         Math.abs(activeEdit.deltaY) > 0.1 ||
         hasStyleChanges(activeEdit.style, style.fontSize))
   );
-
-  const validation = React.useMemo(() => {
-    if (!isEditingText) return { valid: true };
-    return validateReplacementForCapability(
-      draftText,
-      capability ?? undefined,
-      activeStyle
-    );
-  }, [isEditingText, draftText, capability, activeStyle]);
 
   const resolvedOriginalFont = React.useMemo(() => {
     if (
@@ -161,6 +180,17 @@ function TextPropertiesPanelContent({
   const effectiveColorHex =
     activeStyle?.color ?? capability?.detectedColorHex ?? style.color ?? "#000000";
 
+  const replacementStyle = isEditingText && needsReplacementFont
+    ? recommendSubstituteFont(resolvedOriginalFont.family, draftText, effectiveBold, effectiveItalic)
+    : undefined;
+  const validation = isEditingText
+    ? validateReplacementForCapability(
+        draftText,
+        capability ?? undefined,
+        replacementStyle ? { ...activeStyle, ...replacementStyle } : activeStyle
+      )
+    : { valid: true };
+
   const hasLengthOverflowWarning =
     isEditingText &&
     text.length > 0 &&
@@ -175,7 +205,13 @@ function TextPropertiesPanelContent({
 
   const handleApplyText = () => {
     if (!onEditText || !validation.valid) return;
-    onEditText(selectedBlock, draftText);
+    if (draftText !== currentText) {
+      if (replacementStyle) {
+        onEditText(selectedBlock, draftText, replacementStyle);
+      } else {
+        onEditText(selectedBlock, draftText);
+      }
+    }
     setIsEditingText(false);
   };
 
@@ -235,7 +271,7 @@ function TextPropertiesPanelContent({
     <div
       role="complementary"
       aria-label="Selected Text Properties"
-      className={`bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl shadow-lg p-3 sm:p-4 text-neutral-900 dark:text-neutral-100 animate-in fade-in slide-in-from-bottom-2 duration-150 ${className}`}
+      className={`bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl shadow-lg p-2.5 sm:p-4 text-neutral-900 dark:text-neutral-100 animate-in fade-in slide-in-from-bottom-2 duration-150 ${className}`}
     >
       {/* Header with Title and Deselect Button */}
       <div className="flex items-center justify-between pb-2 mb-2 border-b border-neutral-100 dark:border-neutral-800">
@@ -319,6 +355,16 @@ function TextPropertiesPanelContent({
               autoFocus
               className="w-full p-2 rounded-lg bg-white dark:bg-neutral-950 border border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 font-mono text-xs text-neutral-900 dark:text-neutral-100 resize-y"
             />
+
+            {replacementStyle && (
+              <p className="text-[11px] text-neutral-600 dark:text-neutral-300">
+                Saving this edit will use {replacementStyle.fontFamily === "LiberationSans"
+                  ? "Liberation Sans"
+                  : replacementStyle.fontFamily === "TimesRoman"
+                    ? "Times Roman"
+                    : replacementStyle.fontFamily}.
+              </p>
+            )}
 
             {!validation.valid && validation.message && (
               <div
@@ -477,7 +523,7 @@ function TextPropertiesPanelContent({
       )}
 
       {/* Typography & Position Metadata Grid */}
-      <div className="grid grid-cols-2 gap-2 mb-3 text-xs">
+      <div className="grid grid-cols-2 gap-1.5 sm:gap-2 mb-2.5 sm:mb-3 text-xs">
         {/* Font Family + Detected Color Swatch */}
         <div className="p-2 rounded-lg bg-neutral-50 dark:bg-neutral-800/40 border border-neutral-200/60 dark:border-neutral-800">
           <span className="text-[10px] text-neutral-500 block">Font Family</span>
@@ -639,6 +685,26 @@ function TextPropertiesPanelContent({
               <span className="text-[9px] px-1 py-0.2 bg-neutral-200 dark:bg-neutral-700 rounded-sm">
                 7.3
               </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={!currentText}
+            onClick={handleCopyLineText}
+            title="Copy line text to clipboard"
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-xs font-medium bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200 hover:bg-neutral-200 dark:hover:bg-neutral-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+          >
+            {copiedLine ? (
+              <>
+                <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                <span>Copied</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3 h-3" />
+                <span>Copy line text</span>
+              </>
             )}
           </button>
         </div>

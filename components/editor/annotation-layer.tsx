@@ -7,6 +7,7 @@ import {
   EditorTool,
   PageDimensions,
   PageRotation,
+  PageSourceType,
   Point,
   TextAnnotation,
   ImageAnnotation,
@@ -14,16 +15,66 @@ import {
   HighlightAnnotation,
   ToolSettings,
 } from "@/types/pdf";
+import { matchesPageKey } from "@/lib/pdf/page-operations";
 import {
   screenToPdfCoordinates,
   pdfToScreenCoordinates,
   screenRectToPdfRect,
   pdfRectToScreenRect,
+  computeResizedScreenRect,
   generateAnnotationId,
   getAnnotationTimestamp,
+  Rect,
+  ResizeCornerMode,
 } from "@/lib/pdf/annotations";
 
+type AnnotationDragMode = "move" | ResizeCornerMode;
+
+interface AnnotationDragSession {
+  annot: Annotation;
+  mode: AnnotationDragMode;
+  startClientX: number;
+  startClientY: number;
+  startScreenRect: Rect;
+  lockAspectRatio: boolean;
+  hasMoved: boolean;
+}
+
+const RESIZE_CORNERS: {
+  mode: ResizeCornerMode;
+  label: string;
+  posClass: string;
+  cursorClass: string;
+}[] = [
+  {
+    mode: "nw",
+    label: "Resize top-left corner",
+    posClass: "-top-1.5 -left-1.5",
+    cursorClass: "cursor-nwse-resize",
+  },
+  {
+    mode: "ne",
+    label: "Resize top-right corner",
+    posClass: "-top-1.5 -right-1.5",
+    cursorClass: "cursor-nesw-resize",
+  },
+  {
+    mode: "sw",
+    label: "Resize bottom-left corner",
+    posClass: "-bottom-1.5 -left-1.5",
+    cursorClass: "cursor-nesw-resize",
+  },
+  {
+    mode: "se",
+    label: "Resize bottom-right corner",
+    posClass: "-bottom-1.5 -right-1.5",
+    cursorClass: "cursor-nwse-resize",
+  },
+];
+
 export interface AnnotationLayerProps {
+  pageUid?: string;
+  pageSourceType?: PageSourceType;
   pageIndex: number;
   rotation: PageRotation;
   dimensions: PageDimensions;
@@ -41,6 +92,8 @@ export interface AnnotationLayerProps {
 }
 
 export function AnnotationLayer({
+  pageUid,
+  pageSourceType,
   pageIndex,
   rotation,
   dimensions,
@@ -66,13 +119,15 @@ export function AnnotationLayer({
   const [highlightStart, setHighlightStart] = React.useState<Point | null>(null);
   const [highlightCurrent, setHighlightCurrent] = React.useState<Point | null>(null);
 
-  // Drag-to-move state
-  const [dragTargetId, setDragTargetId] = React.useState<string | null>(null);
-  const [dragStartPos, setDragStartPos] = React.useState<Point | null>(null);
-  const [dragOffset, setDragOffset] = React.useState<{ x: number; y: number }>({
-    x: 0,
-    y: 0,
-  });
+  // Drag-to-move and corner resize state (handled on window without setPointerCapture)
+  const [dragSession, setDragSession] =
+    React.useState<AnnotationDragSession | null>(null);
+  const [previewScreenRect, setPreviewScreenRect] = React.useState<{
+    id: string;
+    rect: Rect;
+    offsetX: number;
+    offsetY: number;
+  } | null>(null);
 
   // Text inline editing state
   const [editingTextId, setEditingTextId] = React.useState<string | null>(null);
@@ -88,10 +143,13 @@ export function AnnotationLayer({
     [dimensions.width, dimensions.height, rotation, zoom]
   );
 
-  // Filter annotations for current page
+  // Filter annotations for current page instance (keyed by uid when present)
   const pageAnnotations = React.useMemo(
-    () => annotations.filter((a) => a.pageIndex === pageIndex),
-    [annotations, pageIndex]
+    () =>
+      annotations.filter((a) =>
+        matchesPageKey(a, { uid: pageUid, pageIndex, sourceType: pageSourceType })
+      ),
+    [annotations, pageUid, pageIndex, pageSourceType]
   );
 
   // Delete key listener for selected annotation
@@ -178,6 +236,7 @@ export function AnnotationLayer({
       const newText: TextAnnotation = {
         id: generateAnnotationId("text"),
         type: "text",
+        pageUid,
         pageIndex,
         x: pdfPt.x,
         y: pdfPt.y - initialHeight,
@@ -199,12 +258,12 @@ export function AnnotationLayer({
       imageInputRef?.current?.click();
     } else if (activeTool === "draw") {
       // Start freehand pen stroke
-      containerRef.current?.setPointerCapture(e.pointerId);
+      containerRef.current?.setPointerCapture?.(e.pointerId);
       setIsDrawing(true);
       setCurrentStroke([screenPt]);
     } else if (activeTool === "highlight") {
       // Start drawing highlight box
-      containerRef.current?.setPointerCapture(e.pointerId);
+      containerRef.current?.setPointerCapture?.(e.pointerId);
       setIsHighlighting(true);
       setHighlightStart(screenPt);
       setHighlightCurrent(screenPt);
@@ -228,14 +287,6 @@ export function AnnotationLayer({
       setHighlightCurrent(screenPt);
       return;
     }
-
-    // Drag-to-move in progress
-    if (dragTargetId && dragStartPos) {
-      setDragOffset({
-        x: screenPt.x - dragStartPos.x,
-        y: screenPt.y - dragStartPos.y,
-      });
-    }
   };
 
   /**
@@ -244,8 +295,8 @@ export function AnnotationLayer({
   const handlePointerUp = (e: React.PointerEvent) => {
     // Finalize freehand pen stroke
     if (isDrawing && activeTool === "draw") {
-      if (containerRef.current?.hasPointerCapture(e.pointerId)) {
-        containerRef.current.releasePointerCapture(e.pointerId);
+      if (containerRef.current?.hasPointerCapture?.(e.pointerId)) {
+        containerRef.current.releasePointerCapture?.(e.pointerId);
       }
       setIsDrawing(false);
 
@@ -265,6 +316,7 @@ export function AnnotationLayer({
         const newDraw: DrawingAnnotation = {
           id: generateAnnotationId("draw"),
           type: "draw",
+          pageUid,
           pageIndex,
           x: minX,
           y: minY,
@@ -284,8 +336,8 @@ export function AnnotationLayer({
 
     // Finalize highlight rectangle
     if (isHighlighting && activeTool === "highlight") {
-      if (containerRef.current?.hasPointerCapture(e.pointerId)) {
-        containerRef.current.releasePointerCapture(e.pointerId);
+      if (containerRef.current?.hasPointerCapture?.(e.pointerId)) {
+        containerRef.current.releasePointerCapture?.(e.pointerId);
       }
       setIsHighlighting(false);
 
@@ -305,6 +357,7 @@ export function AnnotationLayer({
           const newHighlight: HighlightAnnotation = {
             id: generateAnnotationId("highlight"),
             type: "highlight",
+            pageUid,
             pageIndex,
             x: pdfRect.x,
             y: pdfRect.y,
@@ -322,79 +375,180 @@ export function AnnotationLayer({
       setHighlightCurrent(null);
       return;
     }
+  };
 
-    // Finalize drag-to-move
-    if (dragTargetId && dragStartPos) {
-      if (containerRef.current?.hasPointerCapture(e.pointerId)) {
-        try {
-          containerRef.current.releasePointerCapture(e.pointerId);
-        } catch {
-          // ignore
-        }
-      }
-      const targetAnnot = annotations.find((a) => a.id === dragTargetId);
-      const movedDistance = Math.hypot(dragOffset.x, dragOffset.y);
-      if (targetAnnot && movedDistance > 2) {
-        // Compute delta in PDF points accurately across zoom and page rotation
-        const originPdf = screenToPdfCoordinates({ x: 0, y: 0 }, transformOpts);
-        const endPdf = screenToPdfCoordinates(
-          { x: dragOffset.x, y: dragOffset.y },
-          transformOpts
-        );
-        const deltaPdfX = endPdf.x - originPdf.x;
-        const deltaPdfY = endPdf.y - originPdf.y;
-
-        let updated: Annotation;
-        if (targetAnnot.type === "draw") {
-          const drawAnnot = targetAnnot as DrawingAnnotation;
-          const movedPoints = drawAnnot.points.map((p) => ({
-            x: p.x + deltaPdfX,
-            y: p.y + deltaPdfY,
-          }));
-          updated = {
-            ...drawAnnot,
-            x: drawAnnot.x + deltaPdfX,
-            y: drawAnnot.y + deltaPdfY,
-            points: movedPoints,
-          };
-        } else {
-          updated = {
-            ...targetAnnot,
-            x: targetAnnot.x + deltaPdfX,
-            y: targetAnnot.y + deltaPdfY,
-          };
-        }
-        onUpdateAnnotation(updated);
-      }
-
-      setDragTargetId(null);
-      setDragStartPos(null);
-      setDragOffset({ x: 0, y: 0 });
-    }
+  const openTextEditor = (annot: TextAnnotation) => {
+    onSelectAnnotation(annot.id);
+    setEditingTextId(annot.id);
+    setEditingTextValue(annot.text);
   };
 
   /**
-   * Start dragging an annotation
+   * Window pointer listeners for moving or resizing overlays without setPointerCapture
+   * (so double-clicks, buttons, and inline text editors continue receiving click events cleanly).
    */
-  const handleStartDrag = (e: React.PointerEvent, annotId: string) => {
+  React.useEffect(() => {
+    if (!dragSession) return;
+    let sessionMoved = dragSession.hasMoved;
+
+    const computeNextState = (ev: PointerEvent) => {
+      const dx = ev.clientX - dragSession.startClientX;
+      const dy = ev.clientY - dragSession.startClientY;
+      const moved = sessionMoved || Math.hypot(dx, dy) > 3;
+
+      if (dragSession.mode === "move") {
+        return {
+          moved,
+          dx,
+          dy,
+          rect: {
+            x: dragSession.startScreenRect.x + dx,
+            y: dragSession.startScreenRect.y + dy,
+            width: dragSession.startScreenRect.width,
+            height: dragSession.startScreenRect.height,
+          },
+        };
+      }
+
+      const effectiveLock =
+        dragSession.annot.type === "image"
+          ? ev.shiftKey
+            ? !dragSession.lockAspectRatio
+            : dragSession.lockAspectRatio
+          : ev.shiftKey;
+
+      const minPx =
+        dragSession.annot.type === "text"
+          ? Math.max(18, 22 * zoom)
+          : Math.max(12, 12 * zoom);
+
+      return {
+        moved,
+        dx,
+        dy,
+        rect: computeResizedScreenRect(
+          dragSession.mode,
+          dragSession.startScreenRect,
+          dx,
+          dy,
+          effectiveLock,
+          minPx
+        ),
+      };
+    };
+
+    const handleWindowMove = (ev: PointerEvent) => {
+      const next = computeNextState(ev);
+      if (!next.moved) return;
+      sessionMoved = true;
+      setPreviewScreenRect({
+        id: dragSession.annot.id,
+        rect: next.rect,
+        offsetX: next.dx,
+        offsetY: next.dy,
+      });
+    };
+
+    const handleWindowUp = (ev: PointerEvent) => {
+      const next = computeNextState(ev);
+      if (next.moved) {
+        const targetAnnot = dragSession.annot;
+        if (dragSession.mode === "move") {
+          const originPdf = screenToPdfCoordinates({ x: 0, y: 0 }, transformOpts);
+          const endPdf = screenToPdfCoordinates(
+            { x: next.dx, y: next.dy },
+            transformOpts
+          );
+          const deltaPdfX = endPdf.x - originPdf.x;
+          const deltaPdfY = endPdf.y - originPdf.y;
+
+          let updated: Annotation;
+          if (targetAnnot.type === "draw") {
+            const drawAnnot = targetAnnot as DrawingAnnotation;
+            updated = {
+              ...drawAnnot,
+              x: drawAnnot.x + deltaPdfX,
+              y: drawAnnot.y + deltaPdfY,
+              points: drawAnnot.points.map((p) => ({
+                x: p.x + deltaPdfX,
+                y: p.y + deltaPdfY,
+              })),
+            };
+          } else {
+            updated = {
+              ...targetAnnot,
+              x: targetAnnot.x + deltaPdfX,
+              y: targetAnnot.y + deltaPdfY,
+            };
+          }
+          onUpdateAnnotation(updated);
+        } else if (targetAnnot.type !== "draw") {
+          const pdfRect = screenRectToPdfRect(next.rect, transformOpts);
+          const minW = targetAnnot.type === "text" ? 40 : 12;
+          const minH = targetAnnot.type === "text" ? 18 : 12;
+          onUpdateAnnotation({
+            ...targetAnnot,
+            x: pdfRect.x,
+            y: pdfRect.y,
+            width: Math.max(minW, pdfRect.width),
+            height: Math.max(minH, pdfRect.height),
+          });
+        }
+      }
+
+      setDragSession(null);
+      setPreviewScreenRect(null);
+    };
+
+    window.addEventListener("pointermove", handleWindowMove);
+    window.addEventListener("pointerup", handleWindowUp);
+    window.addEventListener("pointercancel", handleWindowUp);
+
+    return () => {
+      window.removeEventListener("pointermove", handleWindowMove);
+      window.removeEventListener("pointerup", handleWindowUp);
+      window.removeEventListener("pointercancel", handleWindowUp);
+    };
+  }, [dragSession, onUpdateAnnotation, transformOpts, zoom]);
+
+  /**
+   * Start moving or resizing an annotation
+   */
+  const handleStartInteraction = (
+    e: React.PointerEvent,
+    annot: Annotation,
+    mode: AnnotationDragMode = "move"
+  ) => {
+    if (e.button !== 0) return;
     const targetEl = e.target as HTMLElement | null;
-    if (
-      editingTextId === annotId ||
-      targetEl?.closest("button, textarea, input, [data-annotation-editor='true']")
-    ) {
-      return;
+    if (mode === "move") {
+      if (
+        editingTextId === annot.id ||
+        targetEl?.closest(
+          "button, textarea, input, [data-annotation-editor='true'], [data-resize-handle='true']"
+        )
+      ) {
+        return;
+      }
     }
 
     e.stopPropagation();
-    try {
-      containerRef.current?.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-    onSelectAnnotation(annotId);
-    setDragTargetId(annotId);
-    setDragStartPos(getLocalPoint(e));
-    setDragOffset({ x: 0, y: 0 });
+    onSelectAnnotation(annot.id);
+
+    const startScreenRect =
+      annot.type === "draw"
+        ? { x: 0, y: 0, width: 0, height: 0 }
+        : pdfRectToScreenRect(annot, transformOpts);
+
+    setDragSession({
+      annot,
+      mode,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startScreenRect,
+      lockAspectRatio: annot.type === "image",
+      hasMoved: false,
+    });
   };
 
   /**
@@ -429,10 +583,13 @@ export function AnnotationLayer({
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerCancel={handlePointerUp}
-      className={`absolute inset-0 z-10 select-none overflow-hidden touch-none ${cursorClass}`}
+      className={`absolute inset-0 z-10 select-none overflow-hidden ${cursorClass}`}
       style={{
         pointerEvents:
-          activeTool === "hand" || activeTool === "select" ? "none" : "auto",
+          activeTool === "hand" || activeTool === "select" || activeTool === "copy"
+            ? "none"
+            : "auto",
+        touchAction: isDrawing || isHighlighting || dragSession ? "none" : undefined,
       }}
     >
       {/* Informative Disclaimer Badge */}
@@ -474,11 +631,11 @@ export function AnnotationLayer({
       {/* Render Saved Annotations for this Page */}
       {pageAnnotations.map((annot) => {
         const isSelected = selectedAnnotationId === annot.id;
-        const isDraggingThis = dragTargetId === annot.id;
+        const isPreviewing = previewScreenRect?.id === annot.id;
 
         // Apply drag offset if currently being moved
-        const offsetX = isDraggingThis ? dragOffset.x : 0;
-        const offsetY = isDraggingThis ? dragOffset.y : 0;
+        const offsetX = isPreviewing ? previewScreenRect.offsetX : 0;
+        const offsetY = isPreviewing ? previewScreenRect.offsetY : 0;
 
         if (annot.type === "draw") {
           const drawAnnot = annot as DrawingAnnotation;
@@ -505,7 +662,9 @@ export function AnnotationLayer({
                     if (activeTool === "select") onSelectAnnotation(annot.id);
                   }}
                   onPointerDown={(e) => {
-                    if (activeTool === "select") handleStartDrag(e, annot.id);
+                    if (activeTool === "select") {
+                      handleStartInteraction(e, annot, "move");
+                    }
                   }}
                   className={`pointer-events-auto ${
                     activeTool === "select" ? "cursor-move" : ""
@@ -551,35 +710,81 @@ export function AnnotationLayer({
         }
 
         // Rectangular annotations: text, highlight, image
-        const screenRect = pdfRectToScreenRect(annot, transformOpts);
-        const posX = screenRect.x + offsetX;
-        const posY = screenRect.y + offsetY;
+        const baseScreenRect = pdfRectToScreenRect(annot, transformOpts);
+        const screenRect = isPreviewing ? previewScreenRect.rect : baseScreenRect;
+        const posX = screenRect.x;
+        const posY = screenRect.y;
+        const previewPdfRect = isPreviewing
+          ? screenRectToPdfRect(screenRect, transformOpts)
+          : { width: annot.width, height: annot.height };
+        const canResize =
+          isSelected &&
+          activeTool === "select" &&
+          editingTextId !== annot.id &&
+          (annot.type === "image" || annot.type === "text");
 
         return (
           <div
             key={annot.id}
             onClick={(e) => {
               e.stopPropagation();
+              if (
+                activeTool === "text" &&
+                annot.type === "text" &&
+                editingTextId !== annot.id
+              ) {
+                openTextEditor(annot as TextAnnotation);
+                return;
+              }
               if (activeTool === "select") onSelectAnnotation(annot.id);
             }}
             onPointerDown={(e) => {
-              if (activeTool === "select") handleStartDrag(e, annot.id);
+              if (activeTool === "select") {
+                handleStartInteraction(e, annot, "move");
+              }
             }}
             style={{
               left: `${posX}px`,
               top: `${posY}px`,
               width: `${screenRect.width}px`,
               height: `${screenRect.height}px`,
-              touchAction: "none",
+              touchAction: dragSession?.annot.id === annot.id ? "none" : undefined,
             }}
-            className={`absolute group select-none touch-none pointer-events-auto ${
-              activeTool === "select" ? "cursor-move" : ""
+            className={`absolute group select-none pointer-events-auto ${
+              activeTool === "select"
+                ? "cursor-move"
+                : activeTool === "text" && annot.type === "text"
+                ? "cursor-text"
+                : ""
             } ${
               isSelected
                 ? "ring-2 ring-blue-500 ring-offset-1 rounded-xs"
                 : "hover:ring-1 hover:ring-blue-300 rounded-xs"
             }`}
           >
+            {/* Corner Resize Handles for Selected Image and Text Overlays */}
+            {canResize &&
+              RESIZE_CORNERS.map((corner) => (
+                <span
+                  key={corner.mode}
+                  data-resize-handle="true"
+                  role="slider"
+                  aria-label={corner.label}
+                  aria-valuemin={12}
+                  aria-valuemax={2000}
+                  aria-valuenow={Math.round(previewPdfRect.width)}
+                  tabIndex={0}
+                  onPointerDown={(e) =>
+                    handleStartInteraction(e, annot, corner.mode)
+                  }
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    touchAction: dragSession?.annot.id === annot.id ? "none" : undefined,
+                  }}
+                  className={`absolute ${corner.posClass} ${corner.cursorClass} w-3 h-3 bg-blue-600 hover:bg-blue-700 rounded-full border-2 border-white shadow-sm z-30`}
+                />
+              ))}
+
             {/* TEXT ANNOTATION */}
             {annot.type === "text" && (
               <div className="w-full h-full relative">
@@ -649,16 +854,20 @@ export function AnnotationLayer({
                   <div
                     onDoubleClick={(e) => {
                       e.stopPropagation();
-                      setEditingTextId(annot.id);
-                      setEditingTextValue((annot as TextAnnotation).text);
+                      openTextEditor(annot as TextAnnotation);
                     }}
+                    title={
+                      activeTool === "text"
+                        ? "Click to edit text"
+                        : "Double-click or click Edit to modify text"
+                    }
                     style={{
                       fontSize: `${(annot as TextAnnotation).fontSize * zoom}px`,
                       color: (annot as TextAnnotation).color,
                       fontFamily: (annot as TextAnnotation).fontFamily,
                       lineHeight: 1.25,
                     }}
-                    className="w-full h-full whitespace-pre-wrap select-none p-0.5"
+                    className="w-full h-full whitespace-pre-wrap break-words select-none p-0.5"
                   >
                     {(annot as TextAnnotation).text}
                   </div>
@@ -685,7 +894,7 @@ export function AnnotationLayer({
                 alt="Overlay Image"
                 draggable={false}
                 onDragStart={(e) => e.preventDefault()}
-                className="w-full h-full object-contain pointer-events-none select-none"
+                className="w-full h-full object-fill pointer-events-none select-none"
               />
             )}
 
@@ -694,15 +903,21 @@ export function AnnotationLayer({
               <div
                 className={`absolute ${
                   posY < 36 ? "top-full mt-1.5" : "-top-8"
-                } left-0 z-30 flex items-center gap-1 bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 shadow-md rounded-md p-1 cursor-move`}
+                } left-0 z-30 flex items-center gap-1 bg-white dark:bg-neutral-900 border border-neutral-300 dark:border-neutral-700 shadow-md rounded-md p-1 cursor-move whitespace-nowrap`}
                 onClick={(e) => e.stopPropagation()}
                 onPointerDown={(e) => {
-                  if (activeTool === "select") handleStartDrag(e, annot.id);
+                  if (activeTool === "select") {
+                    handleStartInteraction(e, annot, "move");
+                  }
                 }}
               >
-                <Move className="w-3 h-3 text-neutral-400 pointer-events-none" />
+                <Move className="w-3 h-3 text-neutral-400 pointer-events-none shrink-0" />
                 <span className="text-[10px] font-medium text-neutral-600 dark:text-neutral-400 capitalize px-0.5 pointer-events-none select-none">
-                  {annot.type}
+                  {annot.type === "image"
+                    ? `Image ${Math.round(previewPdfRect.width)}×${Math.round(
+                        previewPdfRect.height
+                      )}pt`
+                    : annot.type}
                 </span>
 
                 {annot.type === "text" && (
@@ -711,14 +926,14 @@ export function AnnotationLayer({
                     onPointerDown={(e) => e.stopPropagation()}
                     onClick={(e) => {
                       e.stopPropagation();
-                      setEditingTextId(annot.id);
-                      setEditingTextValue((annot as TextAnnotation).text);
+                      openTextEditor(annot as TextAnnotation);
                     }}
                     title="Edit text"
                     aria-label="Edit text content"
-                    className="p-1 rounded-sm text-neutral-600 hover:bg-neutral-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm text-[11px] font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/40"
                   >
-                    <Type className="w-3.5 h-3.5" />
+                    <Type className="w-3 h-3" />
+                    <span>Edit</span>
                   </button>
                 )}
 

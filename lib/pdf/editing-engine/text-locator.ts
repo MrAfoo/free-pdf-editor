@@ -46,6 +46,12 @@ export function locateTextBlockInStream(
 
   const expected = getExpectedOrigin(block);
   const maxPosTolerance = Math.max(25, block.style.fontSize * 2.5);
+  const [a, b] = block.items?.[0]?.transform ?? [1, 0];
+  const scale = Math.hypot(a, b);
+  const alongX = scale ? a / scale : 1;
+  const alongY = scale ? b / scale : 0;
+  const lineLength =
+    Math.abs(alongX) * block.bounds.width + Math.abs(alongY) * block.bounds.height;
 
   interface ScoredCandidate {
     ops: ExtractedStreamTextOp[];
@@ -107,18 +113,17 @@ export function locateTextBlockInStream(
     let combinedStripped = firstOpStripped;
     const seq: ExtractedStreamTextOp[] = [firstOp];
 
-    for (let end = start + 1; end < streamOps.length && seq.length < 32; end++) {
+    for (let end = start + 1; end < streamOps.length && seq.length < 256; end++) {
       const nextOp = streamOps[end];
+      if ((nextOp.streamKey ?? "") !== (firstOp.streamKey ?? "")) break;
       const nextY = nextOp.baselineY - cropBoxOffset.y;
       const nextX = nextOp.baselineX - cropBoxOffset.x;
 
-      if (Math.abs(nextY - firstY) > maxBaselineJitter) break;
-      if (
-        nextX < block.bounds.x - 15 ||
-        nextX > block.bounds.x + block.bounds.width + 25
-      ) {
-        break;
-      }
+      const dx = nextX - firstX;
+      const dy = nextY - firstY;
+      if (Math.abs(dy * alongX - dx * alongY) > maxBaselineJitter) break;
+      const advance = (nextX - expected.x) * alongX + (nextY - expected.y) * alongY;
+      if (advance < -15 || advance > lineLength + 25) break;
 
       seq.push(nextOp);
       const nextRaw = nextOp.decodedText;
@@ -190,9 +195,13 @@ export function locateTextBlockInStream(
   candidates.sort((a, b) => a.score - b.score);
   const best = candidates[0];
   const primaryOp = best.ops[0];
-  const fontInfo = primaryOp.fontKey
-    ? fontMap.get(primaryOp.fontKey) ?? null
-    : null;
+  const primaryStreamKey = primaryOp.streamKey ?? "";
+  const fontInfo =
+    primaryOp.resolvedFontInfo !== undefined
+      ? primaryOp.resolvedFontInfo
+      : primaryOp.fontKey
+      ? fontMap.get(primaryOp.fontKey) ?? null
+      : null;
 
   const matchedIndices = new Set(best.ops.map((o) => o.operatorIndex));
   const btIndices = new Set(
@@ -200,6 +209,7 @@ export function locateTextBlockInStream(
   );
   const btBlockSharedWithOtherText = streamOps.some(
     (other) =>
+      (other.streamKey ?? "") === primaryStreamKey &&
       btIndices.has(other.btBlockIndex) &&
       !matchedIndices.has(other.operatorIndex)
   );

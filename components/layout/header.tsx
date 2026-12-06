@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { FileText, Shield, Menu, X, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
+import { ThemeToggle } from "@/components/layout/theme-toggle";
 
 export function Header() {
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
@@ -16,6 +17,7 @@ export function Header() {
     { href: "/tools/merge", label: "Merge" },
     { href: "/tools/split", label: "Split" },
     { href: "/tools/images-to-pdf", label: "Images to PDF" },
+    { href: "/tools/pdf-to-images", label: "PDF to Images" },
   ];
 
   return (
@@ -66,6 +68,7 @@ export function Header() {
 
         {/* Action Button & Mobile Menu Toggle */}
         <div className="flex items-center gap-2">
+          <ThemeToggle />
           <Link
             href="/editor"
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-medium bg-neutral-900 text-white hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-200 transition-colors shadow-xs"

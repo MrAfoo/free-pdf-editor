@@ -7,8 +7,10 @@ import {
   ExistingTextEdit,
   PageDimensions,
   PageRotation,
+  PageSourceType,
   PDFTextBlock,
 } from "@/types/pdf";
+import { matchesPageKey } from "@/lib/pdf/page-operations";
 import {
   pdfRectToScreenRect,
   screenToPdfCoordinates,
@@ -20,6 +22,8 @@ import {
 } from "@/lib/pdf/editing-engine";
 
 export interface TextLayerProps {
+  pageUid?: string;
+  pageSourceType?: PageSourceType;
   pageIndex: number;
   rotation: PageRotation;
   dimensions: PageDimensions;
@@ -49,6 +53,8 @@ interface DragSession {
  * synchronized with canvas zoom and page rotation.
  */
 export function TextLayer({
+  pageUid,
+  pageSourceType,
   pageIndex,
   rotation,
   dimensions,
@@ -67,6 +73,7 @@ export function TextLayer({
   const containerRef = React.useRef<HTMLDivElement>(null);
   const dragSessionRef = React.useRef<DragSession | null>(null);
   const suppressNextClickRef = React.useRef<boolean>(false);
+  const [draggingBlockId, setDraggingBlockId] = React.useState<string | null>(null);
   const [draggingOffset, setDraggingOffset] = React.useState<{
     blockId: string;
     dx: number;
@@ -83,16 +90,22 @@ export function TextLayer({
     [dimensions.width, dimensions.height, zoom, rotation]
   );
 
-  // Build quick lookup of pending edits for this page
+  // Build quick lookup of pending edits for this page instance
   const editsByBlockId = React.useMemo(() => {
     const map = new Map<string, ExistingTextEdit>();
     for (const edit of textEdits) {
-      if (edit.pageIndex === pageIndex) {
+      if (
+        matchesPageKey(edit, {
+          uid: pageUid,
+          pageIndex,
+          sourceType: pageSourceType,
+        })
+      ) {
         map.set(edit.blockId, edit);
       }
     }
     return map;
-  }, [textEdits, pageIndex]);
+  }, [textEdits, pageUid, pageIndex, pageSourceType]);
 
   // Keyboard shortcuts: Escape to deselect, Delete/Backspace to remove selected editable block
   React.useEffect(() => {
@@ -158,6 +171,7 @@ export function TextLayer({
       const dy = ev.clientY - session.startClientY;
       const didDrag = session.hasDragged;
       dragSessionRef.current = null;
+      setDraggingBlockId(null);
       setDraggingOffset(null);
 
       if (didDrag && onMoveTextBlock) {
@@ -286,6 +300,7 @@ export function TextLayer({
                 startClientY: e.clientY,
                 hasDragged: false,
               };
+              setDraggingBlockId(block.id);
             }}
             onClick={(e) => {
               if (!isSelectMode) return;
@@ -316,7 +331,7 @@ export function TextLayer({
               width: `${screenRect.width}px`,
               height: `${screenRect.height}px`,
               pointerEvents: isSelectMode ? "auto" : "none",
-              touchAction: canDragMove ? "none" : undefined,
+              touchAction: draggingBlockId === block.id ? "none" : undefined,
             }}
             title={
               isSelectMode

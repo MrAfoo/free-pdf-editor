@@ -105,6 +105,7 @@ export async function renderPageThumbnail(
   rotation?: number
 ): Promise<string> {
   const pageProxy = await pdfDoc.getPage(pageNumber);
+  let canvas: HTMLCanvasElement | null = null;
 
   try {
     const rawRotation =
@@ -131,7 +132,7 @@ export async function renderPageThumbnail(
       return "";
     }
 
-    const canvas = document.createElement("canvas");
+    canvas = document.createElement("canvas");
     canvas.width = Math.floor(viewport.width);
     canvas.height = Math.floor(viewport.height);
 
@@ -151,16 +152,14 @@ export async function renderPageThumbnail(
     });
 
     await renderTask.promise;
-    const dataUrl = canvas.toDataURL("image/png");
-
-    // Free canvas memory
-    canvas.width = 0;
-    canvas.height = 0;
-
-    return dataUrl;
+    return canvas.toDataURL("image/png");
   } catch {
     return "";
   } finally {
+    if (canvas) {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
     pageProxy.cleanup();
   }
 }

@@ -1,5 +1,6 @@
-import { PDFDocument } from "pdf-lib";
+import { PDFPage } from "pdf-lib";
 import { ExistingTextStyleEdit, PDFTextBlock } from "@/types/pdf";
+import { getCachedSourcePdfDocument } from "./source-doc-cache";
 import { validateTextWithFontStyle } from "@/lib/pdf/font-manager";
 import {
   bytesToLatin1,
@@ -9,10 +10,12 @@ import {
   parseContentStream,
 } from "./content-stream-parser";
 import { inspectPageFonts, validateTextForFont } from "./encoding";
+import { extractPageImagesFromLeaf } from "./image-extractor";
 import { locateTextBlockInStream } from "./text-locator";
 import {
   EditingCapability,
   FontResourceInfo,
+  PageContentAnalysis,
   StreamExtractionSummary,
   TextEditLocation,
 } from "./types";
@@ -67,13 +70,29 @@ export function evaluateBlockCapability(
   if (fontInfo.subtype === "Type3" || fontInfo.encodingKind === "type3") {
     return {
       canEditText: false,
+      useReplacementFontOnEdit: true,
       canDelete: true,
       canMove: true,
       canStyle: true,
       mode: "delete_move_only",
       detectedColorHex,
       fontWarning:
-        "Type3 font detected. Substitute a standard or TrueType font in Style controls to edit characters.",
+        "The embedded Type 3 font needs a replacement font when you edit this text.",
+      fontInfo,
+      location,
+    };
+  }
+
+  if (location.matchedOps.some((op) => op.fontKey !== fontInfo.fontKey)) {
+    return {
+      canEditText: false,
+      useReplacementFontOnEdit: true,
+      canDelete: true,
+      canMove: true,
+      canStyle: true,
+      mode: "delete_move_only",
+      detectedColorHex,
+      fontWarning: "This line uses multiple fonts. Editing it will use a single replacement font.",
       fontInfo,
       location,
     };
@@ -187,37 +206,13 @@ export function validateReplacementForCapability(
   return { valid: true };
 }
 
-/**
- * Analyzes all extracted PDFTextBlocks on a page against its actual PDF content stream
- * (non-destructively; never mutates rawBytes) and returns a capability map keyed by block.id.
- */
-export async function analyzePageTextCapabilities(
-  rawBytes: Uint8Array,
-  pageIndex: number,
+function computeTextCapabilitiesForPage(
+  page: PDFPage,
   blocks: PDFTextBlock[]
-): Promise<Record<string, EditingCapability>> {
+): Record<string, EditingCapability> {
   const result: Record<string, EditingCapability> = {};
-  if (!rawBytes || rawBytes.byteLength === 0 || blocks.length === 0) {
-    return result;
-  }
+  if (blocks.length === 0) return result;
 
-  const pdfDoc = await PDFDocument.load(rawBytes, { ignoreEncryption: false });
-  const pages = pdfDoc.getPages();
-  if (pageIndex < 0 || pageIndex >= pages.length) {
-    for (const block of blocks) {
-      result[block.id] = {
-        canEditText: false,
-        canDelete: false,
-        canMove: false,
-        canStyle: false,
-        mode: "unsupported",
-        reason: "Page index out of bounds in PDF binary.",
-      };
-    }
-    return result;
-  }
-
-  const page = pages[pageIndex];
   const fontMap = inspectPageFonts(page.node);
   const streamBytes = extractPageContentStreamBytes(page.node);
   const rawStreamText = bytesToLatin1(streamBytes);
@@ -236,5 +231,78 @@ export async function analyzePageTextCapabilities(
   }
 
   return result;
+}
+
+/**
+ * Analyzes all extracted PDFTextBlocks on a page against its actual PDF content stream
+ * (non-destructively; never mutates rawBytes) and returns a capability map keyed by block.id.
+ */
+export async function analyzePageTextCapabilities(
+  rawBytes: Uint8Array,
+  pageIndex: number,
+  blocks: PDFTextBlock[]
+): Promise<Record<string, EditingCapability>> {
+  const result: Record<string, EditingCapability> = {};
+  if (!rawBytes || rawBytes.byteLength === 0 || blocks.length === 0) {
+    return result;
+  }
+
+  const pdfDoc = await getCachedSourcePdfDocument(rawBytes);
+  const pages = pdfDoc.getPages();
+  if (pageIndex < 0 || pageIndex >= pages.length) {
+    for (const block of blocks) {
+      result[block.id] = {
+        canEditText: false,
+        canDelete: false,
+        canMove: false,
+        canStyle: false,
+        mode: "unsupported",
+        reason: "Page index out of bounds in PDF binary.",
+      };
+    }
+    return result;
+  }
+
+  return computeTextCapabilitiesForPage(pages[pageIndex], blocks);
+}
+
+/**
+ * Inspects a single PDF page in one pass, returning BOTH text editing capabilities
+ * and all painted embedded images (including nested Form XObjects).
+ */
+export async function analyzePageContent(
+  rawBytes: Uint8Array,
+  pageIndex: number,
+  blocks: PDFTextBlock[]
+): Promise<PageContentAnalysis> {
+  if (!rawBytes || rawBytes.byteLength === 0) {
+    return { capabilitiesByBlockId: {}, images: [] };
+  }
+
+  const pdfDoc = await getCachedSourcePdfDocument(rawBytes);
+  const pages = pdfDoc.getPages();
+  if (pageIndex < 0 || pageIndex >= pages.length) {
+    const outOfBounds: Record<string, EditingCapability> = {};
+    for (const block of blocks) {
+      outOfBounds[block.id] = {
+        canEditText: false,
+        canDelete: false,
+        canMove: false,
+        canStyle: false,
+        mode: "unsupported",
+        reason: "Page index out of bounds in PDF binary.",
+      };
+    }
+    return { capabilitiesByBlockId: outOfBounds, images: [] };
+  }
+
+  const page = pages[pageIndex];
+  const capabilitiesByBlockId = computeTextCapabilitiesForPage(page, blocks);
+  const { imageItems } = extractPageImagesFromLeaf(page.node, pageIndex);
+
+  return {
+    capabilitiesByBlockId,
+    images: imageItems,
+  };
 }
 

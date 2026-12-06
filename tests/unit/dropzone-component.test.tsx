@@ -69,5 +69,26 @@ describe("Dropzone Component", () => {
     expect(handleFileSelect).not.toHaveBeenCalled();
     expect(screen.getByText(/File size exceeds the 1 MB limit/)).toBeDefined();
   });
+
+  it("shows a soft warning banner between 50 MB and 150 MB without blocking upload", () => {
+    const handleFileSelect = vi.fn();
+    render(<Dropzone onFileSelect={handleFileSelect} />);
+
+    const softLargeFile = new File(["%PDF-1.4"], "huge-report.pdf", {
+      type: "application/pdf",
+    });
+    Object.defineProperty(softLargeFile, "size", {
+      value: 75 * 1024 * 1024,
+    });
+
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    Object.defineProperty(input, "files", {
+      value: [softLargeFile],
+    });
+
+    fireEvent.change(input);
+    expect(handleFileSelect).toHaveBeenCalledWith(softLargeFile);
+    expect(screen.getByRole("status").textContent).toMatch(/Large PDF detected \(75 MB\)/i);
+  });
 });
 

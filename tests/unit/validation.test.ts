@@ -3,7 +3,9 @@ import {
   validatePdfFile,
   validateImageFile,
   validatePageCount,
+  SOFT_WARN_FILE_SIZE_BYTES,
   DEFAULT_MAX_FILE_SIZE_BYTES,
+  SOFT_WARN_PAGE_COUNT,
   DEFAULT_MAX_PAGE_COUNT,
 } from "@/lib/validation/file-validation";
 
@@ -31,18 +33,28 @@ describe("File Validation", () => {
     expect(result.error).toMatch(/only files ending with .pdf/i);
   });
 
-  it("rejects files exceeding max size limit", () => {
+  it("rejects files exceeding 150 MB hard limit and returns soft warning above 50 MB", () => {
+    const softFile = new File(["content"], "medium-large.pdf", {
+      type: "application/pdf",
+    });
+    Object.defineProperty(softFile, "size", {
+      value: SOFT_WARN_FILE_SIZE_BYTES + 1024 * 1024, // 51 MB
+    });
+
+    const softResult = validatePdfFile(softFile);
+    expect(softResult.valid).toBe(true);
+    expect(softResult.warning).toMatch(/Large PDF detected/i);
+
     const largeFile = new File(["content"], "oversized.pdf", {
       type: "application/pdf",
     });
-    // mock size
     Object.defineProperty(largeFile, "size", {
-      value: DEFAULT_MAX_FILE_SIZE_BYTES + 100,
+      value: DEFAULT_MAX_FILE_SIZE_BYTES + 100, // > 150 MB
     });
 
-    const result = validatePdfFile(largeFile);
-    expect(result.valid).toBe(false);
-    expect(result.error).toMatch(/exceeds the 50 MB limit/i);
+    const hardResult = validatePdfFile(largeFile);
+    expect(hardResult.valid).toBe(false);
+    expect(hardResult.error).toMatch(/exceeds the 150 MB limit/i);
   });
 
   it("accepts valid PDF files within size limit", () => {
@@ -89,7 +101,11 @@ describe("File Validation", () => {
       expect(res.error).toContain("no valid pages");
     });
 
-    it("rejects page counts exceeding default threshold with guidance", () => {
+    it("returns soft warning above 300 pages and blocks above 1000 pages", () => {
+      const softRes = validatePageCount(SOFT_WARN_PAGE_COUNT + 50);
+      expect(softRes.valid).toBe(true);
+      expect(softRes.warning).toMatch(/Large document detected/i);
+
       const res = validatePageCount(DEFAULT_MAX_PAGE_COUNT + 10);
       expect(res.valid).toBe(false);
       expect(res.error).toContain(`safe browser limit of ${DEFAULT_MAX_PAGE_COUNT} pages`);

@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import * as pdfjsLib from "pdfjs-dist/legacy/build/pdf.mjs";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import {
   FileText,
   ShieldCheck,
@@ -19,26 +19,96 @@ import { Dropzone } from "@/components/upload/dropzone";
 import {
   Annotation,
   EditorTool,
+  ExistingImageEdit,
   ExistingTextEdit,
   ExistingTextStyleEdit,
   PDFDocumentMetadata,
+  PDFImageBounds,
+  PDFImageItem,
   PDFPageInfo,
   PDFTextBlock,
+  PageRotation,
   ToolSettings,
 } from "@/types/pdf";
+import { isEditableTarget } from "@/lib/pdf/shortcuts";
+import { getPageUid, matchesPageKey } from "@/lib/pdf/page-operations";
 import { ensurePdfWorker } from "@/lib/pdf/load-pdf";
 import { renderPDFPageToCanvas } from "@/lib/pdf/render-pdf";
 import { extractPageText } from "@/lib/pdf/text-extraction";
 import {
-  analyzePageTextCapabilities,
-  buildSinglePagePreviewPdf,
   hasStyleChanges,
   type EditingCapability,
 } from "@/lib/pdf/editing-engine";
+import {
+  runAnalyzePageContent,
+  runBuildSinglePagePreviewPdf,
+} from "@/lib/pdf/worker-client";
 import { Button } from "@/components/ui/button";
 import { AnnotationLayer } from "@/components/editor/annotation-layer";
+import { ImageLayer } from "@/components/editor/image-layer";
+import { ImagePropertiesPanel } from "@/components/editor/image-properties-panel";
+import { SearchHighlightLayer } from "@/components/editor/search-highlight-layer";
+import { SelectableTextOverlay } from "@/components/editor/selectable-text-overlay";
+import type { PdfSearchMatch } from "@/lib/pdf/search";
 import { TextLayer } from "@/components/editor/text-layer";
 import { TextPropertiesPanel } from "@/components/editor/text-properties-panel";
+
+export type CanvasFitMode = "none" | "width" | "page";
+
+/**
+ * Computes container-aware zoom for Fit Width or Fit Page, respecting page rotation
+ * (90°/270° swaps visual width and height) and canvas horizontal/vertical padding.
+ */
+export function computeFitZoom(
+  mode: Exclude<CanvasFitMode, "none">,
+  containerWidth: number,
+  containerHeight: number,
+  pageWidth: number,
+  pageHeight: number,
+  rotation: PageRotation = 0,
+  paddingPx: number = 64
+): number {
+  const effectiveWidth =
+    rotation === 90 || rotation === 270 ? pageHeight : pageWidth;
+  const effectiveHeight =
+    rotation === 90 || rotation === 270 ? pageWidth : pageHeight;
+
+  if (containerWidth <= 0 || effectiveWidth <= 0 || effectiveHeight <= 0) {
+    return 1;
+  }
+
+  const availW = Math.max(80, containerWidth - paddingPx);
+  const availH = Math.max(80, containerHeight - paddingPx);
+
+  const rawScale =
+    mode === "width"
+      ? availW / effectiveWidth
+      : Math.min(availW / effectiveWidth, availH / effectiveHeight);
+
+  const clamped = Math.max(0.25, Math.min(3.0, rawScale));
+  return Math.round(clamped * 100) / 100;
+}
+
+/**
+ * Validates user input in the "Page [X] of N" jump input.
+ */
+export function validatePageJumpInput(
+  rawValue: string,
+  totalPages: number
+): { valid: boolean; pageIndex?: number; error?: string } {
+  const trimmed = rawValue.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return { valid: false, error: "Enter a valid page number." };
+  }
+  const pageNumber = Number.parseInt(trimmed, 10);
+  if (Number.isNaN(pageNumber) || pageNumber < 1 || pageNumber > totalPages) {
+    return {
+      valid: false,
+      error: `Page must be between 1 and ${totalPages}.`,
+    };
+  }
+  return { valid: true, pageIndex: pageNumber - 1 };
+}
 
 export interface EditorCanvasAreaProps {
   document: PDFDocumentMetadata | null;
@@ -48,6 +118,8 @@ export interface EditorCanvasAreaProps {
   selectedPageIndex: number;
   zoom: number;
   fitToWidth: boolean;
+  fitMode?: CanvasFitMode;
+  onComputedZoomChange?: (zoom: number) => void;
   activeTool: EditorTool;
   toolSettings: ToolSettings;
   annotations: Annotation[];
@@ -56,7 +128,7 @@ export interface EditorCanvasAreaProps {
   selectedTextBlock?: PDFTextBlock | null;
   onSelectTextBlock?: (block: PDFTextBlock | null) => void;
   textEdits?: ExistingTextEdit[];
-  onEditTextBlock?: (block: PDFTextBlock, newText: string) => void;
+  onEditTextBlock?: (block: PDFTextBlock, newText: string, styleUpdate?: ExistingTextStyleEdit) => void;
   onDeleteTextBlock?: (block: PDFTextBlock) => void;
   onMoveTextBlock?: (block: PDFTextBlock, deltaX: number, deltaY: number) => void;
   onStyleTextBlock?: (
@@ -64,13 +136,27 @@ export interface EditorCanvasAreaProps {
     styleUpdate: ExistingTextStyleEdit
   ) => void;
   onRevertTextBlock?: (block: PDFTextBlock) => void;
+  selectedImageItem?: PDFImageItem | null;
+  onSelectImageItem?: (image: PDFImageItem | null) => void;
+  imageEdits?: ExistingImageEdit[];
+  onMoveOrResizeImage?: (image: PDFImageItem, nextBounds: PDFImageBounds) => void;
+  onToggleImageAspectLock?: (image: PDFImageItem, locked: boolean) => void;
+  onRequestReplaceImage?: (image: PDFImageItem) => void;
+  onDeleteExistingImage?: (image: PDFImageItem) => void;
+  onRevertExistingImage?: (image: PDFImageItem) => void;
   onAddAnnotation: (annotation: Annotation) => void;
   onUpdateAnnotation: (annotation: Annotation) => void;
   onDeleteAnnotation: (id: string) => void;
   onPageChange: (newIndex: number) => void;
   onFileSelect: (file: File) => void;
   imageInputRef?: React.RefObject<HTMLInputElement | null>;
+  searchMatches?: PdfSearchMatch[];
+  activeSearchMatchId?: string | null;
 }
+
+const EMPTY_TEXT_EDITS: ExistingTextEdit[] = [];
+const EMPTY_IMAGE_EDITS: ExistingImageEdit[] = [];
+const EMPTY_SEARCH_MATCHES: PdfSearchMatch[] = [];
 
 export function EditorCanvasArea({
   document,
@@ -79,6 +165,9 @@ export function EditorCanvasArea({
   pages,
   selectedPageIndex,
   zoom,
+  fitToWidth,
+  fitMode,
+  onComputedZoomChange,
   activeTool,
   toolSettings,
   annotations,
@@ -86,18 +175,28 @@ export function EditorCanvasArea({
   onSelectAnnotation,
   selectedTextBlock: controlledSelectedBlock,
   onSelectTextBlock: controlledOnSelectBlock,
-  textEdits = [],
+  textEdits = EMPTY_TEXT_EDITS,
   onEditTextBlock,
   onDeleteTextBlock,
   onMoveTextBlock,
   onStyleTextBlock,
   onRevertTextBlock,
+  selectedImageItem: controlledSelectedImage,
+  onSelectImageItem: controlledOnSelectImage,
+  imageEdits = EMPTY_IMAGE_EDITS,
+  onMoveOrResizeImage,
+  onToggleImageAspectLock,
+  onRequestReplaceImage,
+  onDeleteExistingImage,
+  onRevertExistingImage,
   onAddAnnotation,
   onUpdateAnnotation,
   onDeleteAnnotation,
   onPageChange,
   onFileSelect,
   imageInputRef,
+  searchMatches = EMPTY_SEARCH_MATCHES,
+  activeSearchMatchId = null,
 }: EditorCanvasAreaProps) {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
@@ -112,9 +211,27 @@ export function EditorCanvasArea({
       : internalSelectedBlock;
   const handleSelectBlock = controlledOnSelectBlock || setInternalSelectedBlock;
 
+  const [internalSelectedImage, setInternalSelectedImage] =
+    React.useState<PDFImageItem | null>(null);
+  const selectedImageItem =
+    controlledSelectedImage !== undefined
+      ? controlledSelectedImage
+      : internalSelectedImage;
+  const handleSelectImage = controlledOnSelectImage || setInternalSelectedImage;
+
+  const handleSelectBlockRef = React.useRef(handleSelectBlock);
+  const handleSelectImageRef = React.useRef(handleSelectImage);
+  React.useEffect(() => {
+    handleSelectBlockRef.current = handleSelectBlock;
+    handleSelectImageRef.current = handleSelectImage;
+  });
+  const prevPageIndexRef = React.useRef(selectedPageIndex);
+
   const [openEditTrigger, setOpenEditTrigger] = React.useState(0);
   const [openStyleTrigger, setOpenStyleTrigger] = React.useState(0);
+  const [currentPageProxy, setCurrentPageProxy] = React.useState<PDFPageProxy | null>(null);
   const [pageTextBlocks, setPageTextBlocks] = React.useState<PDFTextBlock[]>([]);
+  const [pageImages, setPageImages] = React.useState<PDFImageItem[]>([]);
   const [capabilitiesByBlockId, setCapabilitiesByBlockId] = React.useState<
     Record<string, EditingCapability>
   >({});
@@ -122,11 +239,150 @@ export function EditorCanvasArea({
   const isDocumentLoaded = !!document && pages.length > 0 && !!pdfDocProxy;
   const currentPage = pages[selectedPageIndex] || pages[0];
 
+  const effectiveFitMode: CanvasFitMode =
+    fitMode ?? (fitToWidth ? "width" : "none");
+
+  const latestZoomRef = React.useRef(zoom);
+  const onComputedZoomChangeRef = React.useRef(onComputedZoomChange);
+  React.useEffect(() => {
+    latestZoomRef.current = zoom;
+    onComputedZoomChangeRef.current = onComputedZoomChange;
+  });
+
+  // Track Hand tool mouse drag-to-pan (native touch scroll remains enabled via touch-action: pan-x pan-y)
+  const [isPanning, setIsPanning] = React.useState(false);
+
+  // Page jump box draft & validation error
+  const [pageDraftState, setPageDraftState] = React.useState<{
+    pageNumber: number;
+    value: string;
+  } | null>(null);
+  const [pageJumpError, setPageJumpError] = React.useState<string | null>(null);
+
+  const pageJumpValue =
+    currentPage &&
+    pageDraftState &&
+    pageDraftState.pageNumber === currentPage.pageNumber
+      ? pageDraftState.value
+      : String(currentPage?.pageNumber ?? 1);
+
+  // Fit-to-width & Fit-to-page ResizeObserver with debounce + threshold to prevent scrollbar feedback loops
+  React.useEffect(() => {
+    if (
+      !isDocumentLoaded ||
+      !currentPage ||
+      effectiveFitMode === "none" ||
+      !containerRef.current
+    ) {
+      return;
+    }
+
+    const el = containerRef.current;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+
+    const applyMeasuredFit = () => {
+      if (disposed || !containerRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+
+      const paddingPx = rect.width < 640 ? 32 : 64;
+      const computed = computeFitZoom(
+        effectiveFitMode,
+        rect.width,
+        rect.height,
+        currentPage.dimensions.width,
+        currentPage.dimensions.height,
+        currentPage.rotation,
+        paddingPx
+      );
+
+      if (Math.abs(computed - latestZoomRef.current) >= 0.01) {
+        onComputedZoomChangeRef.current?.(computed);
+      }
+    };
+
+    applyMeasuredFit();
+
+    if (typeof ResizeObserver === "undefined") {
+      return () => {
+        disposed = true;
+      };
+    }
+
+    const observer = new ResizeObserver(() => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(applyMeasuredFit, 50);
+    });
+    observer.observe(el);
+
+    return () => {
+      disposed = true;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      observer.disconnect();
+    };
+  }, [
+    isDocumentLoaded,
+    currentPage,
+    effectiveFitMode,
+  ]);
+
+  const selectableViewportTransform = React.useMemo(() => {
+    if (
+      !currentPage ||
+      !currentPageProxy ||
+      typeof currentPageProxy.getViewport !== "function"
+    ) {
+      return null;
+    }
+    try {
+      const vp = currentPageProxy.getViewport({
+        scale: zoom,
+        rotation: currentPage.rotation,
+      });
+      return Array.isArray(vp?.transform) ? vp.transform : null;
+    } catch {
+      return null;
+    }
+  }, [currentPageProxy, currentPage, zoom]);
+
+  const handlePanPointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (activeTool !== "hand" || !containerRef.current) return;
+    // Allow native touch gestures to scroll naturally on touch devices
+    if (e.pointerType === "touch" || e.button !== 0) return;
+
+    const scrollContainer = containerRef.current;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startScrollLeft = scrollContainer.scrollLeft;
+    const startScrollTop = scrollContainer.scrollTop;
+
+    setIsPanning(true);
+
+    const handleWindowMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      scrollContainer.scrollLeft = startScrollLeft - dx;
+      scrollContainer.scrollTop = startScrollTop - dy;
+    };
+
+    const handleWindowUp = () => {
+      setIsPanning(false);
+      window.removeEventListener("pointermove", handleWindowMove);
+      window.removeEventListener("pointerup", handleWindowUp);
+      window.removeEventListener("pointercancel", handleWindowUp);
+    };
+
+    window.addEventListener("pointermove", handleWindowMove);
+    window.addEventListener("pointerup", handleWindowUp);
+    window.addEventListener("pointercancel", handleWindowUp);
+  };
+
   const currentPageEdits = React.useMemo(() => {
     if (!currentPage) return [];
     return textEdits.filter(
       (e) =>
-        e.pageIndex === currentPage.pageIndex &&
+        matchesPageKey(e, currentPage) &&
         (e.isDeleted ||
           e.currentText !== e.originalBlock.text ||
           Math.abs(e.deltaX) > 1e-3 ||
@@ -135,62 +391,111 @@ export function EditorCanvasArea({
     );
   }, [textEdits, currentPage]);
 
-  // Extract text items & blocks + analyze content-stream editing capabilities for the current page
+  const currentPageImageEdits = React.useMemo(() => {
+    if (!currentPage) return [];
+    return imageEdits.filter((e) => {
+      if (!matchesPageKey(e, currentPage)) return false;
+      if (e.isDeleted || e.replacementDataUrl) return true;
+      const orig = e.originalImage.bounds;
+      const curr = e.currentBounds;
+      return (
+        Math.abs(curr.x - orig.x) > 0.05 ||
+        Math.abs(curr.y - orig.y) > 0.05 ||
+        Math.abs(curr.width - orig.width) > 0.05 ||
+        Math.abs(curr.height - orig.height) > 0.05
+      );
+    });
+  }, [imageEdits, currentPage]);
+
+  // Extract text items/blocks + embedded images + content-stream capabilities for the current page
   React.useEffect(() => {
     let isMounted = true;
-    const fetchTextAndCapabilities = async () => {
-      if (!pdfDocProxy || !currentPage) {
+    const fetchPageContent = async () => {
+      if (
+        !pdfDocProxy ||
+        !currentPage ||
+        currentPage.sourceType === "blank" ||
+        currentPage.pageIndex < 0
+      ) {
         if (isMounted) {
+          setCurrentPageProxy(null);
           setPageTextBlocks([]);
+          setPageImages([]);
           setCapabilitiesByBlockId({});
         }
         return;
       }
 
       try {
-        const pageProxy = await pdfDocProxy.getPage(currentPage.pageNumber);
+        const pageProxy = await pdfDocProxy.getPage(currentPage.pageIndex + 1);
         const result = await extractPageText(pageProxy, currentPage.pageIndex);
         if (!isMounted) return;
+        setCurrentPageProxy(pageProxy);
         setPageTextBlocks(result.blocks);
 
-        if (rawBytes && result.blocks.length > 0) {
-          const caps = await analyzePageTextCapabilities(
+        if (rawBytes && rawBytes.byteLength > 0) {
+          const analysis = await runAnalyzePageContent(
             rawBytes,
             currentPage.pageIndex,
             result.blocks
           );
           if (isMounted) {
-            setCapabilitiesByBlockId(caps);
+            setCapabilitiesByBlockId(analysis.capabilitiesByBlockId);
+            setPageImages(analysis.images);
           }
         } else {
           setCapabilitiesByBlockId({});
+          setPageImages([]);
         }
       } catch (err) {
-        console.warn("Text extraction notice:", err);
+        console.warn("Content extraction notice:", err);
         if (isMounted) {
           setPageTextBlocks([]);
+          setPageImages([]);
           setCapabilitiesByBlockId({});
         }
       }
     };
 
-    fetchTextAndCapabilities();
+    fetchPageContent();
 
     return () => {
       isMounted = false;
     };
   }, [pdfDocProxy, rawBytes, currentPage]);
 
-  // Deselect text block when page index changes
+  // Deselect text/image selections ONLY when selectedPageIndex actually changes
   React.useEffect(() => {
-    setTimeout(() => {
-      handleSelectBlock(null);
-      setOpenEditTrigger(0);
-      setOpenStyleTrigger(0);
-    }, 0);
-  }, [selectedPageIndex, handleSelectBlock]);
+    if (prevPageIndexRef.current === selectedPageIndex) {
+      return;
+    }
+    prevPageIndexRef.current = selectedPageIndex;
+    handleSelectBlockRef.current(null);
+    handleSelectImageRef.current(null);
+    setOpenEditTrigger(0);
+    setOpenStyleTrigger(0);
+  }, [selectedPageIndex]);
 
-  // Render current page (live mutated preview PDF when textEdits exist, otherwise original proxy)
+  const renderGenerationRef = React.useRef(0);
+  const lastRenderContextRef = React.useRef<string>("");
+  const latestPreviewInputsRef = React.useRef({
+    rawBytes,
+    currentPage,
+    currentPageEdits,
+    currentPageImageEdits,
+    zoom,
+  });
+  React.useEffect(() => {
+    latestPreviewInputsRef.current = {
+      rawBytes,
+      currentPage,
+      currentPageEdits,
+      currentPageImageEdits,
+      zoom,
+    };
+  });
+
+  // Render current page (debounced live preview rebuilds when stream edits change; cancels stale builds)
   React.useEffect(() => {
     if (!isDocumentLoaded || !pdfDocProxy || !canvasRef.current || !currentPage) {
       return;
@@ -198,22 +503,94 @@ export function EditorCanvasArea({
 
     let isMounted = true;
     let previewDocProxy: PDFDocumentProxy | null = null;
-    setIsRendering(true);
-    setRenderError(null);
+    let activeLoadingTask: { destroy?: () => Promise<void> } | null = null;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const render = async () => {
+    const pageContextKey = `${getPageUid(currentPage)}:${currentPage.rotation}:${zoom}`;
+    const hasStreamEdits =
+      currentPage.sourceType !== "blank" &&
+      currentPage.pageIndex >= 0 &&
+      (currentPageEdits.length > 0 || currentPageImageEdits.length > 0) &&
+      !!rawBytes &&
+      rawBytes.byteLength > 0;
+    const shouldDebounce =
+      hasStreamEdits && lastRenderContextRef.current === pageContextKey;
+    lastRenderContextRef.current = pageContextKey;
+
+    const myGen = ++renderGenerationRef.current;
+
+    const runRender = async () => {
+      if (!isMounted || renderGenerationRef.current !== myGen || !canvasRef.current) {
+        return;
+      }
+
+      const latest = latestPreviewInputsRef.current;
+      const latestPage = latest.currentPage;
+      if (!latestPage || !canvasRef.current) return;
+
+      setIsRendering(true);
+      setRenderError(null);
+
       try {
-        if (!canvasRef.current) return;
+        const isBlankPage =
+          latestPage.sourceType === "blank" || latestPage.pageIndex < 0;
 
-        if (currentPageEdits.length > 0 && rawBytes && rawBytes.byteLength > 0) {
+        if (isBlankPage) {
+          const canvas = canvasRef.current;
+          const isRotated =
+            latestPage.rotation === 90 || latestPage.rotation === 270;
+          const baseW = isRotated
+            ? latestPage.dimensions.height
+            : latestPage.dimensions.width;
+          const baseH = isRotated
+            ? latestPage.dimensions.width
+            : latestPage.dimensions.height;
+          const displayW = Math.max(1, Math.floor(baseW * (latest.zoom || 1)));
+          const displayH = Math.max(1, Math.floor(baseH * (latest.zoom || 1)));
+          const outputScale =
+            typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+
+          canvas.width = Math.floor(displayW * outputScale);
+          canvas.height = Math.floor(displayH * outputScale);
+          canvas.style.width = `${displayW}px`;
+          canvas.style.height = `${displayH}px`;
+
+          const ctx = canvas.getContext?.("2d");
+          if (ctx) {
+            ctx.save();
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.restore();
+          }
+
+          if (isMounted && renderGenerationRef.current === myGen) {
+            setIsRendering(false);
+          }
+          return;
+        }
+
+        const useMutatedPreview =
+          (latest.currentPageEdits.length > 0 ||
+            latest.currentPageImageEdits.length > 0) &&
+          !!latest.rawBytes &&
+          latest.rawBytes.byteLength > 0;
+
+        if (useMutatedPreview && latest.rawBytes) {
           ensurePdfWorker();
-          const previewBytes = await buildSinglePagePreviewPdf(
-            rawBytes,
-            currentPage.pageIndex,
-            currentPageEdits,
-            currentPage.rotation
+          const previewBytes = await runBuildSinglePagePreviewPdf(
+            latest.rawBytes,
+            latestPage.pageIndex,
+            latest.currentPageEdits,
+            latestPage.rotation,
+            latest.currentPageImageEdits
           );
-          if (!isMounted || !canvasRef.current) return;
+          if (
+            !isMounted ||
+            renderGenerationRef.current !== myGen ||
+            !canvasRef.current
+          ) {
+            return;
+          }
 
           const loadingTask = pdfjsLib.getDocument({
             data: previewBytes.slice(),
@@ -221,34 +598,39 @@ export function EditorCanvasArea({
             useSystemFonts: true,
             stopAtErrors: false,
           });
+          activeLoadingTask = loadingTask;
           previewDocProxy = await loadingTask.promise;
-          if (!isMounted || !canvasRef.current) {
+          if (
+            !isMounted ||
+            renderGenerationRef.current !== myGen ||
+            !canvasRef.current
+          ) {
             await previewDocProxy.destroy().catch(() => {});
             previewDocProxy = null;
             return;
           }
 
           await renderPDFPageToCanvas(previewDocProxy, 1, canvasRef.current, {
-            scale: zoom,
-            rotation: currentPage.rotation,
+            scale: latest.zoom,
+            rotation: latestPage.rotation,
           });
         } else {
           await renderPDFPageToCanvas(
             pdfDocProxy,
-            currentPage.pageNumber,
+            latestPage.pageIndex + 1,
             canvasRef.current,
             {
-              scale: zoom,
-              rotation: currentPage.rotation,
+              scale: latest.zoom,
+              rotation: latestPage.rotation,
             }
           );
         }
 
-        if (isMounted) {
+        if (isMounted && renderGenerationRef.current === myGen) {
           setIsRendering(false);
         }
       } catch (err: unknown) {
-        if (!isMounted) return;
+        if (!isMounted || renderGenerationRef.current !== myGen) return;
         const e = err as { name?: string; message?: string };
         if (e?.name !== "RenderingCancelledException") {
           setRenderError(e?.message || "Failed to render PDF page.");
@@ -262,24 +644,42 @@ export function EditorCanvasArea({
       }
     };
 
-    render();
+    if (shouldDebounce) {
+      debounceTimer = setTimeout(() => {
+        runRender();
+      }, 120);
+    } else {
+      runRender();
+    }
 
     return () => {
       isMounted = false;
+      renderGenerationRef.current += 1;
+      if (debounceTimer) {
+        clearTimeout(debounceTimer);
+      }
+      if (activeLoadingTask?.destroy) {
+        activeLoadingTask.destroy().catch(() => {});
+      }
       if (previewDocProxy) {
         previewDocProxy.destroy().catch(() => {});
       }
     };
-  }, [isDocumentLoaded, pdfDocProxy, rawBytes, currentPage, currentPageEdits, zoom]);
+  }, [
+    isDocumentLoaded,
+    pdfDocProxy,
+    rawBytes,
+    currentPage,
+    currentPageEdits,
+    currentPageImageEdits,
+    zoom,
+  ]);
 
   // Keyboard navigation for pages
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!isDocumentLoaded) return;
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
-      ) {
+      if (isEditableTarget(e.target)) {
         return;
       }
 
@@ -369,47 +769,136 @@ export function EditorCanvasArea({
     selectedTextBlock && currentPage
       ? textEdits.find(
           (e) =>
-            e.pageIndex === currentPage.pageIndex &&
-            e.blockId === selectedTextBlock.id
+            matchesPageKey(e, currentPage) && e.blockId === selectedTextBlock.id
         ) ?? null
       : null;
+
+  const activeImageEdit =
+    selectedImageItem && currentPage
+      ? imageEdits.find(
+          (e) =>
+            matchesPageKey(e, currentPage) && e.imageId === selectedImageItem.id
+        ) ?? null
+      : null;
+
+  const pendingPageStreamEditCount =
+    currentPageEdits.length + currentPageImageEdits.length;
+
+  const handlePageJumpCommit = () => {
+    const result = validatePageJumpInput(pageJumpValue, pages.length);
+    if (!result.valid || result.pageIndex === undefined) {
+      setPageJumpError(result.error ?? "Invalid page number.");
+      return;
+    }
+    setPageJumpError(null);
+    setPageDraftState(null);
+    if (result.pageIndex !== selectedPageIndex) {
+      onPageChange(result.pageIndex);
+    }
+  };
 
   // Active Document View
   return (
     <main
       id="main-content"
       ref={containerRef}
-      className="flex-1 overflow-auto bg-neutral-200/70 dark:bg-neutral-950 p-4 sm:p-8 flex flex-col items-center relative select-none"
+      onPointerDown={handlePanPointerDown}
+      style={{
+        scrollbarGutter: "stable",
+        touchAction: activeTool === "hand" ? "pan-x pan-y" : undefined,
+      }}
+      className={`flex-1 overflow-auto bg-neutral-200/70 dark:bg-neutral-950 p-4 sm:p-8 flex flex-col items-center relative ${
+        activeTool === "copy" ? "select-text" : "select-none"
+      } ${
+        activeTool === "hand"
+          ? isPanning
+            ? "cursor-grabbing"
+            : "cursor-grab"
+          : ""
+      }`}
     >
       {/* Floating Page Navigation Bar */}
-      <div className="sticky top-2 z-20 mb-4 flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md shadow-md border border-neutral-200 dark:border-neutral-800 text-xs">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={selectedPageIndex <= 0}
-          onClick={() => onPageChange(selectedPageIndex - 1)}
-          aria-label="Previous Page"
-          className="h-7 w-7 p-0 rounded-full"
-        >
-          <ChevronLeft className="w-4 h-4" />
-        </Button>
+      <div className="sticky top-2 z-20 mb-4 flex flex-col items-center gap-1">
+        <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/90 dark:bg-neutral-900/90 backdrop-blur-md shadow-md border border-neutral-200 dark:border-neutral-800 text-xs">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={selectedPageIndex <= 0}
+            onClick={() => {
+              setPageDraftState(null);
+              setPageJumpError(null);
+              onPageChange(selectedPageIndex - 1);
+            }}
+            aria-label="Previous Page"
+            className="h-7 w-7 p-0 rounded-full"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </Button>
 
-        <span className="font-medium text-neutral-700 dark:text-neutral-300 px-2 min-w-[90px] text-center">
-          Page {currentPage.pageNumber} of {pages.length}
-        </span>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handlePageJumpCommit();
+            }}
+            className="flex items-center gap-1.5 font-medium text-neutral-700 dark:text-neutral-300 px-1"
+          >
+            <span>Page</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              aria-label="Jump to page"
+              value={pageJumpValue}
+              onChange={(e) => {
+                setPageDraftState({
+                  pageNumber: currentPage.pageNumber,
+                  value: e.target.value,
+                });
+                if (pageJumpError) setPageJumpError(null);
+              }}
+              onBlur={handlePageJumpCommit}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.stopPropagation();
+                  setPageDraftState(null);
+                  setPageJumpError(null);
+                  (e.currentTarget as HTMLInputElement).blur();
+                }
+              }}
+              className={`w-11 text-center font-mono text-xs px-1 py-0.5 rounded-md border bg-white dark:bg-neutral-800 text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-1 ${
+                pageJumpError
+                  ? "border-red-500 focus:ring-red-500"
+                  : "border-neutral-300 dark:border-neutral-700 focus:ring-blue-500"
+              }`}
+            />
+            <span>of {pages.length}</span>
+          </form>
 
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={selectedPageIndex >= pages.length - 1}
-          onClick={() => onPageChange(selectedPageIndex + 1)}
-          aria-label="Next Page"
-          className="h-7 w-7 p-0 rounded-full"
-        >
-          <ChevronRight className="w-4 h-4" />
-        </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={selectedPageIndex >= pages.length - 1}
+            onClick={() => {
+              setPageDraftState(null);
+              setPageJumpError(null);
+              onPageChange(selectedPageIndex + 1);
+            }}
+            aria-label="Next Page"
+            className="h-7 w-7 p-0 rounded-full"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </Button>
+        </div>
+
+        {pageJumpError && (
+          <div
+            role="alert"
+            className="px-2.5 py-0.5 rounded-md bg-red-600 text-white text-[11px] font-medium shadow-sm"
+          >
+            {pageJumpError}
+          </div>
+        )}
       </div>
 
       {/* Render Error */}
@@ -440,9 +929,52 @@ export function EditorCanvasArea({
           aria-label={`PDF page ${currentPage.pageNumber}`}
         />
 
+        {/* Document Text Search Highlight Layer */}
+        {currentPage && currentPage.sourceType !== "blank" && currentPage.pageIndex >= 0 && (
+          <SearchHighlightLayer
+            matches={searchMatches.filter(
+              (m) => m.pageIndex === currentPage.pageIndex
+            )}
+            activeMatchId={activeSearchMatchId}
+            dimensions={currentPage.dimensions}
+            rotation={currentPage.rotation}
+            zoom={zoom}
+          />
+        )}
+
+        {/* Existing PDF Embedded Image Detection & Editing Layer */}
+        {currentPage && (
+          <ImageLayer
+            pageUid={getPageUid(currentPage)}
+            pageSourceType={currentPage.sourceType}
+            pageIndex={currentPage.pageIndex}
+            rotation={currentPage.rotation}
+            dimensions={currentPage.dimensions}
+            zoom={zoom}
+            activeTool={activeTool}
+            images={pageImages}
+            imageEdits={imageEdits}
+            selectedImageId={selectedImageItem?.id || null}
+            onSelectImage={(img) => {
+              handleSelectImage(img);
+              if (img) {
+                handleSelectBlock(null);
+                onSelectAnnotation(null);
+                setOpenEditTrigger(0);
+                setOpenStyleTrigger(0);
+              }
+            }}
+            onMoveOrResizeImage={onMoveOrResizeImage}
+            onRequestReplaceImage={onRequestReplaceImage}
+            onDeleteImage={onDeleteExistingImage}
+          />
+        )}
+
         {/* Existing PDF Text Detection & Editing Layer (Phase 7.1 & 7.2) */}
         {currentPage && (
           <TextLayer
+            pageUid={getPageUid(currentPage)}
+            pageSourceType={currentPage.sourceType}
             pageIndex={currentPage.pageIndex}
             rotation={currentPage.rotation}
             dimensions={currentPage.dimensions}
@@ -455,6 +987,7 @@ export function EditorCanvasArea({
               setOpenEditTrigger(0);
               setOpenStyleTrigger(0);
               if (block) {
+                handleSelectImage(null);
                 onSelectAnnotation(null);
               }
             }}
@@ -464,12 +997,14 @@ export function EditorCanvasArea({
             onDeleteTextBlock={onDeleteTextBlock}
             onRequestEditBlock={(block) => {
               handleSelectBlock(block);
+              handleSelectImage(null);
               onSelectAnnotation(null);
               setOpenStyleTrigger(0);
               setOpenEditTrigger((n) => n + 1);
             }}
             onRequestStyleBlock={(block) => {
               handleSelectBlock(block);
+              handleSelectImage(null);
               onSelectAnnotation(null);
               setOpenEditTrigger(0);
               setOpenStyleTrigger((n) => n + 1);
@@ -477,9 +1012,27 @@ export function EditorCanvasArea({
           />
         )}
 
+        {/* Selectable Text Overlay (Copy Text mode: native drag-select & Copy button) */}
+        {currentPage && (
+          <SelectableTextOverlay
+            active={activeTool === "copy"}
+            pageUid={getPageUid(currentPage)}
+            pageSourceType={currentPage.sourceType}
+            pageIndex={currentPage.pageIndex}
+            dimensions={currentPage.dimensions}
+            rotation={currentPage.rotation}
+            zoom={zoom}
+            blocks={pageTextBlocks}
+            textEdits={textEdits}
+            viewportTransform={selectableViewportTransform}
+          />
+        )}
+
         {/* Interactive Annotation Overlay Layer */}
         {currentPage && (
           <AnnotationLayer
+            pageUid={getPageUid(currentPage)}
+            pageSourceType={currentPage.sourceType}
             pageIndex={currentPage.pageIndex}
             rotation={currentPage.rotation}
             dimensions={currentPage.dimensions}
@@ -492,6 +1045,7 @@ export function EditorCanvasArea({
               onSelectAnnotation(id);
               if (id) {
                 handleSelectBlock(null);
+                handleSelectImage(null);
                 setOpenEditTrigger(0);
                 setOpenStyleTrigger(0);
               }
@@ -506,7 +1060,7 @@ export function EditorCanvasArea({
 
       {/* Selected Text Properties & Editing Panel (Phase 7.1 & 7.2) */}
       {selectedTextBlock && !activeBlockEdit?.isDeleted && (
-        <div className="sticky bottom-4 z-30 mt-4 w-full max-w-2xl px-2">
+        <div className="sticky bottom-2 sm:bottom-4 z-30 mt-3 sm:mt-4 w-full max-w-2xl px-1.5 sm:px-2">
           <TextPropertiesPanel
             selectedBlock={selectedTextBlock}
             onDeselect={() => {
@@ -523,7 +1077,24 @@ export function EditorCanvasArea({
             onMoveBlock={onMoveTextBlock}
             onStyleBlock={onStyleTextBlock}
             onRevertBlock={onRevertTextBlock}
-            className="shadow-2xl max-h-[45vh] overflow-y-auto"
+            className="shadow-2xl max-h-[32vh] sm:max-h-[45vh] overflow-y-auto"
+          />
+        </div>
+      )}
+
+      {/* Selected Existing PDF Image Properties Panel */}
+      {selectedImageItem && !activeImageEdit?.isDeleted && (
+        <div className="sticky bottom-2 sm:bottom-4 z-30 mt-3 sm:mt-4 w-full max-w-2xl px-1.5 sm:px-2">
+          <ImagePropertiesPanel
+            selectedImage={selectedImageItem}
+            onDeselect={() => handleSelectImage(null)}
+            activeEdit={activeImageEdit}
+            onMoveOrResize={onMoveOrResizeImage}
+            onToggleAspectLock={onToggleImageAspectLock}
+            onRequestReplace={onRequestReplaceImage}
+            onDelete={onDeleteExistingImage}
+            onRevert={onRevertExistingImage}
+            className="shadow-2xl max-h-[32vh] sm:max-h-[45vh] overflow-y-auto"
           />
         </div>
       )}
@@ -534,9 +1105,9 @@ export function EditorCanvasArea({
           Page {currentPage.pageNumber} ({Math.round(currentPage.dimensions.width)} ×{" "}
           {Math.round(currentPage.dimensions.height)} pt)
           {currentPage.rotation > 0 && ` • Rotated ${currentPage.rotation}°`}
-          {currentPageEdits.length > 0 &&
-            ` • ${currentPageEdits.length} stream ${
-              currentPageEdits.length === 1 ? "edit" : "edits"
+          {pendingPageStreamEditCount > 0 &&
+            ` • ${pendingPageStreamEditCount} stream ${
+              pendingPageStreamEditCount === 1 ? "edit" : "edits"
             } pending`}
         </span>
       </div>

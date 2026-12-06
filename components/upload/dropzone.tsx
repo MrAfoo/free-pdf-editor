@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { UploadCloud, FileText, AlertCircle, Shield } from "lucide-react";
+import { UploadCloud, FileText, AlertCircle, AlertTriangle, Shield } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { validatePdfFile } from "@/lib/validation/file-validation";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@ export function Dropzone({
 }: DropzoneProps) {
   const [isDragOver, setIsDragOver] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
+  const [warningMessage, setWarningMessage] = React.useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   const handleFiles = (files: FileList | null) => {
@@ -30,10 +31,12 @@ export function Dropzone({
 
     if (!validation.valid) {
       setErrorMessage(validation.error || "Invalid file.");
+      setWarningMessage(null);
       return;
     }
 
     setErrorMessage(null);
+    setWarningMessage(validation.warning || null);
     if (onFileSelect) {
       onFileSelect(file);
     }
@@ -133,7 +136,7 @@ export function Dropzone({
                 : "Drag & drop your PDF here, or browse"}
             </h3>
             <p className="text-xs sm:text-sm text-neutral-500 dark:text-neutral-400">
-              Select any standard PDF document (up to 50 MB)
+              Select any standard PDF document (soft warning &gt; 50 MB, max 150 MB)
             </p>
           </div>
 
@@ -155,6 +158,24 @@ export function Dropzone({
           </div>
         </div>
       </div>
+
+      {warningMessage && !errorMessage && (
+        <div
+          role="status"
+          className="mt-4 w-full flex items-center gap-2 p-3 text-xs sm:text-sm text-amber-800 bg-amber-50 dark:text-amber-300 dark:bg-amber-950/40 rounded-xl border border-amber-200 dark:border-amber-900 animate-in fade-in"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span className="flex-1">{warningMessage}</span>
+          <button
+            type="button"
+            onClick={() => setWarningMessage(null)}
+            className="text-amber-800 dark:text-amber-300 hover:opacity-80 p-1"
+            aria-label="Dismiss warning"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {errorMessage && (
         <div

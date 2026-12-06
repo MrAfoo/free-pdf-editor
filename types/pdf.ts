@@ -3,6 +3,7 @@
  */
 
 export type PageRotation = 0 | 90 | 180 | 270;
+export type PageSourceType = "original" | "blank";
 
 export interface PageDimensions {
   width: number;
@@ -11,7 +12,9 @@ export interface PageDimensions {
 }
 
 export interface PDFPageInfo {
-  pageIndex: number; // 0-based original index
+  uid?: string; // Unique page instance id (allows blank/duplicate pages to key edits independently)
+  sourceType?: PageSourceType; // "original" | "blank"
+  pageIndex: number; // 0-based original index (-1 for blank pages)
   pageNumber: number; // 1-based display number
   rotation: PageRotation;
   dimensions: PageDimensions;
@@ -30,6 +33,7 @@ export interface PDFDocumentMetadata {
 export type EditorTool =
   | "select"
   | "hand"
+  | "copy"
   | "text"
   | "image"
   | "draw"
@@ -45,6 +49,7 @@ export type AnnotationType = "text" | "image" | "draw" | "highlight";
 export interface BaseAnnotation {
   id: string;
   type: AnnotationType;
+  pageUid?: string; // Target page uid (prevents blank/duplicate pages from sharing annotations)
   pageIndex: number;
   x: number; // In PDF coordinate points
   y: number; // In PDF coordinate points
@@ -103,6 +108,7 @@ export interface EditorSnapshot {
   pages: PDFPageInfo[];
   annotations: Annotation[];
   textEdits?: ExistingTextEdit[];
+  imageEdits?: ExistingImageEdit[];
 }
 
 export interface EditorState {
@@ -121,6 +127,7 @@ export interface EditorState {
 export interface FileValidationResult {
   valid: boolean;
   error?: string;
+  warning?: string;
 }
 
 export interface ToolDefinition {
@@ -204,6 +211,7 @@ export interface ExistingTextStyleEdit {
 export interface ExistingTextEdit {
   id: string;
   blockId: string;
+  pageUid?: string;
   pageIndex: number;
   originalBlock: PDFTextBlock;
   currentText: string;
@@ -212,6 +220,48 @@ export interface ExistingTextEdit {
   deltaY: number; // Offset in PDF points relative to originalBlock.bounds.y
   isDeleted: boolean;
   style?: ExistingTextStyleEdit;
+  updatedAt: number;
+}
+
+/**
+ * Existing Embedded PDF Image Editing Types
+ */
+export interface PDFImageBounds {
+  x: number; // Bottom-left x in PDF points (CropBox-adjusted)
+  y: number; // Bottom-left y in PDF points (CropBox-adjusted)
+  width: number; // Bounding box width in PDF points
+  height: number; // Bounding box height in PDF points
+}
+
+export interface PDFImageItem {
+  id: string;
+  pageIndex: number;
+  pageNumber: number;
+  imageKey: string;
+  occurrenceIndex: number;
+  isInlineImage: boolean;
+  isImageMask: boolean;
+  naturalWidth: number;
+  naturalHeight: number;
+  aspectRatio: number;
+  bounds: PDFImageBounds;
+  ctm: [number, number, number, number, number, number];
+  streamPath: string[];
+  rotationDegrees?: number;
+}
+
+export interface ExistingImageEdit {
+  id: string;
+  imageId: string;
+  pageUid?: string;
+  pageIndex: number;
+  originalImage: PDFImageItem;
+  currentBounds: PDFImageBounds;
+  isDeleted: boolean;
+  replacementDataUrl?: string;
+  replacementNaturalWidth?: number;
+  replacementNaturalHeight?: number;
+  lockAspectRatio?: boolean;
   updatedAt: number;
 }
 
